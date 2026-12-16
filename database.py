@@ -12,7 +12,7 @@ def init_db():
     conn = get_connection()
     cur = conn.cursor()
 
-    # Tabela de Configurações do Site (CMS / Back-end)
+    # Tabela de Configurações do Site (CMS / Regras de Negócio)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS site_config (
             chave TEXT PRIMARY KEY,
@@ -31,34 +31,54 @@ def init_db():
             bairro TEXT NOT NULL,
             experiencia_anos INTEGER NOT NULL,
             especialidades TEXT NOT NULL,
-            valor_plantao REAL NOT NULL,
+            valor_repasse_plantao REAL NOT NULL,
             curso_info TEXT NOT NULL,
             bio TEXT NOT NULL,
             foto_bytes BLOB,
             doc_bytes BLOB,
             doc_nome TEXT,
+            aceite_biometria INTEGER DEFAULT 1,
             status TEXT DEFAULT 'pendente',
             nota REAL DEFAULT 5.0,
             destaque INTEGER DEFAULT 0
         )
     """)
 
-    # Tabela de Solicitações / Plantões Contratados
+    # Tabela de Solicitações / Contratos da Agência
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS plantoes (
+        CREATE TABLE IF NOT EXISTS solicitacoes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            cuidador_id INTEGER NOT NULL,
             familia_nome TEXT NOT NULL,
             familia_cpf TEXT NOT NULL,
-            familia_telefone TEXT DEFAULT '',
+            familia_telefone TEXT NOT NULL,
+            cidade_atendimento TEXT NOT NULL,
+            bairro_atendimento TEXT NOT NULL,
             paciente_nome TEXT NOT NULL,
-            turno TEXT NOT NULL,
+            modalidade TEXT NOT NULL,
+            qtd_plantoes INTEGER NOT NULL,
+            qtd_profissionais INTEGER NOT NULL,
             data_inicio TEXT NOT NULL,
-            valor_total REAL NOT NULL,
-            taxa_plataforma REAL DEFAULT 0.0,
-            status_plantao TEXT DEFAULT 'Confirmado',
+            valor_repasse_total REAL NOT NULL,
+            taxa_agencia_valor REAL NOT NULL,
+            valor_total_cliente REAL NOT NULL,
+            cuidadores_alocados TEXT DEFAULT '',
+            status_solicitacao TEXT DEFAULT 'Aguardando Alocação',
             observacoes_triagem TEXT,
             criado_em TEXT NOT NULL
+        )
+    """)
+
+    # Tabela de Auditoria de Check-in e Check-out (Selfie ao Vivo + GPS)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS registros_ponto (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            solicitacao_id INTEGER NOT NULL,
+            cuidador_id INTEGER NOT NULL,
+            tipo_registro TEXT NOT NULL,
+            data_hora TEXT NOT NULL,
+            localizacao_gps TEXT,
+            selfie_bytes BLOB,
+            observacao TEXT
         )
     """)
 
@@ -66,6 +86,7 @@ def init_db():
     cur.execute("""
         CREATE TABLE IF NOT EXISTS diario_plantao (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            solicitacao_id INTEGER NOT NULL,
             cuidador_id INTEGER NOT NULL,
             paciente_nome TEXT NOT NULL,
             evento TEXT NOT NULL,
@@ -77,11 +98,12 @@ def init_db():
     # Configurações padrão do CMS
     configs_padrao = {
         "nome_marca": "CuidaBem",
-        "slogan": "Encontre Cuidadores Verificados com Segurança",
-        "subtitulo": "Curadoria técnica feita por profissionais da área do cuidado e enfermagem. Acompanhe a rotina e o plantão do seu familiar em tempo real.",
-        "taxa_percentual": "15",
+        "slogan": "Cuidadores Verificados com Gestão Profissional",
+        "subtitulo": "Curadoria feita por especialistas da área da saúde e enfermagem. Cuidamos da seleção, escala completa e acompanhamento em tempo real do seu familiar.",
+        "taxa_administracao": "25",
+        "valor_base_plantao_12h": "170",
         "whatsapp_suporte": "(11) 99999-9999",
-        "aviso_topo": "Atendimento com curadoria técnica especializada • Conformidade CBO 5162-10",
+        "aviso_topo": "Agência de Cuidado Gerenciado • Conformidade CBO 5162-10",
     }
     for k, v in configs_padrao.items():
         cur.execute("INSERT OR IGNORE INTO site_config (chave, valor) VALUES (?, ?)", (k, v))
@@ -98,12 +120,13 @@ def init_db():
                 "Centro",
                 6,
                 "Idosos, Alzheimer, Mobilidade Reduzida",
-                180.00,
+                170.00,
                 "Curso de Cuidador de Idosos (160h) + Primeiros Socorros",
                 "Cuidadora paciente e atenciosa, com experiência comprovada em rotina diária, higiene, alimentação e estímulo cognitivo.",
                 None,
                 None,
                 "certificado_mariana.pdf",
+                1,
                 "aprovado",
                 4.9,
                 1,
@@ -116,12 +139,13 @@ def init_db():
                 "Eldorado",
                 4,
                 "Idosos, Acompanhamento Hospitalar, PcD",
-                165.00,
+                170.00,
                 "Formação de Cuidador (120h) + Mobilidade Segura",
                 "Foco em transferências seguras, prevenção de quedas e acompanhamento humanizado em consultas e internações.",
                 None,
                 None,
                 "certificado_carlos.pdf",
+                1,
                 "aprovado",
                 4.8,
                 1,
@@ -130,35 +154,80 @@ def init_db():
                 "Fernanda Oliveira",
                 "456.789.123-22",
                 "(11) 96666-3333",
-                "São Bernardo do Campo",
-                "Rudge Ramos",
+                "Diadema",
+                "Serraria",
                 8,
                 "Idosos, Alzheimer, Pós-Operatório Leve",
-                200.00,
+                180.00,
                 "Formação Completa de Cuidador (200h) + Cuidados Paliativos",
-                "Dedicação integral ao bem-estar e dignidade da pessoa idosa, com excelente comunicação com familiares.",
+                "Dedicação integral ao bem-estar e dignidade da pessoa idosa, com excelente comunicação e pontualidade.",
                 None,
                 None,
                 "certificado_fernanda.pdf",
+                1,
                 "aprovado",
                 5.0,
+                0,
+            ),
+            (
+                "Roberto Almeida",
+                "321.654.987-33",
+                "(11) 95555-4444",
+                "São Bernardo do Campo",
+                "Rudge Ramos",
+                5,
+                "Idosos, Mobilidade Reduzida, Plantão Noturno",
+                170.00,
+                "Curso de Cuidador de Idosos (160h) + Prevenção de Quedas",
+                "Experiência sólida em plantões noturnos, auxílio na locomoção e monitoramento de rotina prescrita.",
+                None,
+                None,
+                "certificado_roberto.pdf",
+                1,
+                "aprovado",
+                4.9,
                 0,
             ),
         ]
         cur.executemany("""
             INSERT INTO cuidadores 
-            (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, status, nota, destaque)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, iniciais)
 
+        # Solicitação exemplo já alocada para demonstrar no Diário e Check-in
+        cur.execute("""
+            INSERT INTO solicitacoes
+            (familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, cuidadores_alocados, status_solicitacao, observacoes_triagem, criado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            "Família Andrade (Exemplo)",
+            "111.222.333-44",
+            "(11) 99123-4567",
+            "Diadema",
+            "Centro",
+            "Dona Helena",
+            "Pacote Mensal Integral 30 dias / 24h (Escala 12x36 - 4 Cuidadores)",
+            60,
+            4,
+            "01/12/2026",
+            10200.00,
+            3400.00,
+            13600.00,
+            "1,2,3,4",
+            "Em Atendimento",
+            "Pessoa Idosa | Apoio Alzheimer/Demência, Medicação via oral prescrita",
+            "01/12/2026 08:00",
+        ))
+
         eventos_iniciais = [
-            (1, "Dona Helena", "Check-in no Plantão", "Chegada pontual e conferência da rotina.", "07:00"),
-            (1, "Dona Helena", "Alimentação", "Café da manhã completo (boa aceitação).", "08:15"),
-            (1, "Dona Helena", "Medicação Oral Prescrita", "Administrada conforme receita da família.", "09:00"),
+            (1, 1, "Dona Helena", "Check-in no Plantão", "Chegada pontual e conferência da rotina.", "07:00"),
+            (1, 1, "Dona Helena", "Alimentação", "Café da manhã completo (boa aceitação).", "08:15"),
+            (1, 1, "Dona Helena", "Medicação Oral Prescrita", "Administrada conforme receita da família.", "09:00"),
         ]
         cur.executemany("""
-            INSERT INTO diario_plantao (cuidador_id, paciente_nome, evento, observacao, horario)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO diario_plantao (solicitacao_id, cuidador_id, paciente_nome, evento, observacao, horario)
+            VALUES (?, ?, ?, ?, ?, ?)
         """, eventos_iniciais)
 
     conn.commit()
@@ -200,25 +269,39 @@ def listar_cuidadores(status=None, cidade=None):
     conn.close()
     return rows
 
-def cadastrar_cuidador(nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None):
+def obter_cuidadores_por_ids(ids_str):
+    if not ids_str:
+        return []
+    ids = [int(x.strip()) for x in ids_str.split(",") if x.strip().isdigit()]
+    if not ids:
+        return []
+    conn = get_connection()
+    cur = conn.cursor()
+    placeholders = ",".join("?" for _ in ids)
+    cur.execute(f"SELECT * FROM cuidadores WHERE id IN ({placeholders})", ids)
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+def cadastrar_cuidador(nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None, aceite_biometria=1):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
         INSERT INTO cuidadores 
-        (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, status, nota, destaque)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
-    """, (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome))
+        (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
+    """, (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, int(aceite_biometria)))
     conn.commit()
     conn.close()
 
-def atualizar_cuidador_admin(cuidador_id, status, valor_plantao, nota, destaque):
+def atualizar_cuidador_admin(cuidador_id, status, valor_repasse, nota, destaque):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
         UPDATE cuidadores 
-        SET status = ?, valor_plantao = ?, nota = ?, destaque = ?
+        SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?
         WHERE id = ?
-    """, (status, valor_plantao, nota, int(destaque), cuidador_id))
+    """, (status, valor_repasse, nota, int(destaque), cuidador_id))
     conn.commit()
     conn.close()
 
@@ -229,62 +312,94 @@ def excluir_cuidador(cuidador_id):
     conn.commit()
     conn.close()
 
-# --- FUNÇÕES DE PLANTÕES E FINANCEIRO ---
-def registrar_plantao(cuidador_id, familia_nome, familia_cpf, familia_telefone, paciente_nome, turno, data_inicio, valor_total, taxa_percentual, observacoes_triagem):
+# --- FUNÇÕES DE SOLICITAÇÕES & ALOCAÇÃO DE ESCALA ---
+def criar_solicitacao(familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, observacoes_triagem):
     conn = get_connection()
     cur = conn.cursor()
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    taxa_valor = round(float(valor_total) * (float(taxa_percentual) / 100.0), 2)
     cur.execute("""
-        INSERT INTO plantoes
-        (cuidador_id, familia_nome, familia_cpf, familia_telefone, paciente_nome, turno, data_inicio, valor_total, taxa_plataforma, status_plantao, observacoes_triagem, criado_em)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmado', ?, ?)
-    """, (cuidador_id, familia_nome, familia_cpf, familia_telefone, paciente_nome, turno, data_inicio, valor_total, taxa_valor, observacoes_triagem, agora))
-    plantao_id = cur.lastrowid
+        INSERT INTO solicitacoes
+        (familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, cuidadores_alocados, status_solicitacao, observacoes_triagem, criado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'Aguardando Alocação', ?, ?)
+    """, (familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, observacoes_triagem, agora))
+    sol_id = cur.lastrowid
     conn.commit()
     conn.close()
-    return plantao_id
+    return sol_id
 
-def listar_plantoes():
+def listar_solicitacoes():
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("""
-        SELECT p.*, c.nome as cuidador_nome 
-        FROM plantoes p
-        LEFT JOIN cuidadores c ON p.cuidador_id = c.id
-        ORDER BY p.id DESC
-    """)
+    cur.execute("SELECT * FROM solicitacoes ORDER BY id DESC")
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     return rows
 
-def atualizar_status_plantao(plantao_id, novo_status):
+def atualizar_alocacao_solicitacao(solicitacao_id, ids_cuidadores_lista, novo_status):
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("UPDATE plantoes SET status_plantao = ? WHERE id = ?", (novo_status, plantao_id))
+    ids_str = ",".join(str(i) for i in ids_cuidadores_lista)
+    cur.execute("""
+        UPDATE solicitacoes 
+        SET cuidadores_alocados = ?, status_solicitacao = ?
+        WHERE id = ?
+    """, (ids_str, novo_status, solicitacao_id))
     conn.commit()
     conn.close()
+
+# --- FUNÇÕES DE CHECK-IN / CHECK-OUT COM BIOMETRIA FACIAL + GPS ---
+def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao):
+    conn = get_connection()
+    cur = conn.cursor()
+    agora = datetime.now().strftime("%d/%m/%Y às %H:%M:%S")
+    cur.execute("""
+        INSERT INTO registros_ponto (solicitacao_id, cuidador_id, tipo_registro, data_hora, localizacao_gps, selfie_bytes, observacao)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (solicitacao_id, cuidador_id, tipo_registro, agora, localizacao_gps, selfie_bytes, observacao))
+    conn.commit()
+    conn.close()
+
+def listar_registros_ponto(solicitacao_id=None):
+    conn = get_connection()
+    cur = conn.cursor()
+    query = """
+        SELECT rp.*, c.nome as cuidador_nome, c.foto_bytes as foto_cadastro, s.paciente_nome, s.familia_nome
+        FROM registros_ponto rp
+        LEFT JOIN cuidadores c ON rp.cuidador_id = c.id
+        LEFT JOIN solicitacoes s ON rp.solicitacao_id = s.id
+    """
+    params = []
+    if solicitacao_id:
+        query += " WHERE rp.solicitacao_id = ?"
+        params.append(solicitacao_id)
+    query += " ORDER BY rp.id DESC"
+    cur.execute(query, params)
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
 
 # --- FUNÇÕES DO DIÁRIO ---
-def listar_diario(cuidador_id):
+def listar_diario(solicitacao_id):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
-        SELECT * FROM diario_plantao 
-        WHERE cuidador_id = ? 
-        ORDER BY id DESC
-    """, (cuidador_id,))
+        SELECT d.*, c.nome as cuidador_nome 
+        FROM diario_plantao d
+        LEFT JOIN cuidadores c ON d.cuidador_id = c.id
+        WHERE d.solicitacao_id = ? 
+        ORDER BY d.id DESC
+    """, (solicitacao_id,))
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     return rows
 
-def registrar_evento_diario(cuidador_id, paciente_nome, evento, observacao):
+def registrar_evento_diario(solicitacao_id, cuidador_id, paciente_nome, evento, observacao):
     conn = get_connection()
     cur = conn.cursor()
-    agora = datetime.now().strftime("%H:%M")
+    agora = datetime.now().strftime("%d/%m %H:%M")
     cur.execute("""
-        INSERT INTO diario_plantao (cuidador_id, paciente_nome, evento, observacao, horario)
-        VALUES (?, ?, ?, ?, ?)
-    """, (cuidador_id, paciente_nome, evento, observacao, agora))
+        INSERT INTO diario_plantao (solicitacao_id, cuidador_id, paciente_nome, evento, observacao, horario)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (solicitacao_id, cuidador_id, paciente_nome, evento, observacao, agora))
     conn.commit()
     conn.close()

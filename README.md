@@ -1,13 +1,7 @@
-# CuidaBem v2 — Plataforma Institucional + Back-end Administrativo
+# CuidaBem v3 — Agência de Cuidado Gerenciado + Biometria Facial
 
-Versão com visual institucional formal, imagem de capa e painel administrativo completo (CMS, Curadoria, Financeiro e Gestão de Plantões).
-
-## Estrutura do Projeto
-- `.streamlit/config.toml`: Paleta institucional azul-marinho (`#1B4965`) e fundo claro (`#F8FAFC`).
-- `app.py`: Aplicação principal com capa institucional, área da família, área do cuidador e back-end protegido por senha.
-- `database.py`: Banco SQLite com tabelas de configurações (`site_config`), `cuidadores`, `plantoes` e `diario_plantao`.
-- `pdf_generator.py`: Emissão de Termo de Intermediação em PDF com cabeçalho institucional.
-- `assets/`: Coloque a imagem de capa gerada com o nome `capa.jpg` dentro desta pasta para exibi-la automaticamente na página inicial.
-
-## Acesso ao Back-end
-- Senha padrão inicial: `admin123` (recomenda-se configurar a variável de ambiente `ADMIN_PASSWORD` no Streamlit Cloud).
+## Principais Funcionalidades
+1. **Modelo de Agência Gerenciada:** A família contrata diretamente com a CuidaBem (sem negociação direta com o cuidador).
+2. **Simulador Automático de Escala:** Calcula automaticamente pacotes de 12h, 24h, semanal e **mensal integral 30 dias / 24h (60 plantões operados por 4 cuidadores em escala 12x36)** com aplicação automática da taxa administrativa.
+3. **Alocação de Equipe no Back-end:** A coordenação seleciona quais cuidadores aprovados vão atender cada solicitação e gera o Contrato PDF formal entre a CuidaBem e a Família.
+4. **Check-in e Check-out com Selfie ao Vivo + GPS:** O profissional captura uma foto pela câmera no início e fim do plantão, permitindo conferência lado a lado no painel administrativo.
