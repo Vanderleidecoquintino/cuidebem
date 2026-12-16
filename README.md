@@ -1,16 +1,13 @@
-# CuidaBem MVP (Python + Streamlit)
+# CuidaBem v2 — Plataforma Institucional + Back-end Administrativo
 
-Protótipo funcional de plataforma de intermediação e curadoria técnica de cuidadores (CBO 5162-10).
+Versão com visual institucional formal, imagem de capa e painel administrativo completo (CMS, Curadoria, Financeiro e Gestão de Plantões).
 
-## Funcionalidades incluídas
-- **Triagem Inteligente com Trava Clínica:** Bloqueia solicitações de procedimentos privativos da enfermagem (Lei nº 7.498/1986).
-- **Cadastro de Cuidadores com Upload:** Envio de foto de perfil e certificado/documento armazenados no SQLite.
-- **Painel de Curadoria Técnica (Admin):** Visualização da foto, download do documento anexado e aprovação/recusa.
-- **Geração de Termo / Contrato em PDF:** Emissão imediata do comprovante de intermediação com cláusulas de escopo legal.
-- **Diário do Plantão em Tempo Real:** Registro de rotina pelo cuidador e visualização pela família.
+## Estrutura do Projeto
+- `.streamlit/config.toml`: Paleta institucional azul-marinho (`#1B4965`) e fundo claro (`#F8FAFC`).
+- `app.py`: Aplicação principal com capa institucional, área da família, área do cuidador e back-end protegido por senha.
+- `database.py`: Banco SQLite com tabelas de configurações (`site_config`), `cuidadores`, `plantoes` e `diario_plantao`.
+- `pdf_generator.py`: Emissão de Termo de Intermediação em PDF com cabeçalho institucional.
+- `assets/`: Coloque a imagem de capa gerada com o nome `capa.jpg` dentro desta pasta para exibi-la automaticamente na página inicial.
 
-## Como rodar
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
+## Acesso ao Back-end
+- Senha padrão inicial: `admin123` (recomenda-se configurar a variável de ambiente `ADMIN_PASSWORD` no Streamlit Cloud).
