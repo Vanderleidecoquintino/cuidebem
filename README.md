@@ -1,4 +1,6 @@
-# CuidaBem v5 — Edição de Cadastro/Foto no Admin, Suporte WebP & Autenticação
+# CuidaBem v7 — Capa Vertical Mobile-First, Dossiê Documental & Correção TypeError
 
-- Suporte completo a fotos da galeria (JPG, PNG e WebP) com otimização automática via Pillow.
-- Edição completa de dados e upload/substituição de foto oficial dentro do Banco de Cuidadores no Back-end.
+- `app.py` e `database.py` 100% sincronizados (eliminando o `TypeError` ao salvar dossiê no Admin).
+- Foto de capa (`assets/capa.jpg`) em largura total no topo, seguida do bloco institucional.
+- Carregamento automático de fotos dos cuidadores padrão caso existam em `assets/` (`mariana.jpg`, `carlos.jpg`, `fernanda.jpg`, `roberto.jpg`).
+- 5 campos separados de anexos (Foto Oficial, RG/CNH, Endereço, Antecedentes, Certificado) com upload universal (JPG/PNG/WebP/PDF).

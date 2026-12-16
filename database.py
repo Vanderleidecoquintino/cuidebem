@@ -6,6 +6,22 @@ from datetime import datetime
 
 DB_NAME = "cuidabem.db"
 
+FOTOS_PADRAO_ASSETS = {
+    "mariana@cuidabem.com": os.path.join("assets", "mariana.jpg"),
+    "carlos@cuidabem.com": os.path.join("assets", "carlos.jpg"),
+    "fernanda@cuidabem.com": os.path.join("assets", "fernanda.jpg"),
+    "roberto@cuidabem.com": os.path.join("assets", "roberto.jpg"),
+}
+
+def _carregar_foto_asset(caminho):
+    if caminho and os.path.exists(caminho):
+        try:
+            with open(caminho, "rb") as f:
+                return f.read()
+        except Exception:
+            return None
+    return None
+
 def get_connection():
     conn = sqlite3.connect(DB_NAME, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -23,6 +39,33 @@ def verificar_senha(senha_digitada, senha_armazenada):
     salt_hex, _ = senha_armazenada.split("$", 1)
     novo_hash = gerar_hash_senha(senha_digitada, salt_hex)
     return novo_hash == senha_armazenada
+
+def _garantir_colunas_cuidadores(cur):
+    cur.execute("PRAGMA table_info(cuidadores)")
+    existentes = {row["name"] for row in cur.fetchall()}
+    novas_colunas = {
+        "doc_rg_bytes": "BLOB",
+        "doc_rg_nome": "TEXT",
+        "doc_endereco_bytes": "BLOB",
+        "doc_endereco_nome": "TEXT",
+        "doc_antecedentes_bytes": "BLOB",
+        "doc_antecedentes_nome": "TEXT",
+        "doc_certificado_bytes": "BLOB",
+        "doc_certificado_nome": "TEXT",
+    }
+    for col, tipo in novas_colunas.items():
+        if col not in existentes:
+            cur.execute(f"ALTER TABLE cuidadores ADD COLUMN {col} {tipo}")
+
+def _preencher_fotos_padrao_vazias(cur):
+    """Se um cuidador de demonstração estiver sem foto no banco e o arquivo existir em assets/, carrega automaticamente."""
+    for email, caminho in FOTOS_PADRAO_ASSETS.items():
+        foto = _carregar_foto_asset(caminho)
+        if foto:
+            cur.execute(
+                "UPDATE cuidadores SET foto_bytes = ? WHERE LOWER(email) = ? AND (foto_bytes IS NULL OR length(foto_bytes) = 0)",
+                (foto, email.lower()),
+            )
 
 def init_db():
     conn = get_connection()
@@ -55,12 +98,22 @@ def init_db():
             foto_bytes BLOB,
             doc_bytes BLOB,
             doc_nome TEXT,
+            doc_rg_bytes BLOB,
+            doc_rg_nome TEXT,
+            doc_endereco_bytes BLOB,
+            doc_endereco_nome TEXT,
+            doc_antecedentes_bytes BLOB,
+            doc_antecedentes_nome TEXT,
+            doc_certificado_bytes BLOB,
+            doc_certificado_nome TEXT,
             aceite_biometria INTEGER DEFAULT 1,
             status TEXT DEFAULT 'pendente',
             nota REAL DEFAULT 5.0,
             destaque INTEGER DEFAULT 0
         )
     """)
+
+    _garantir_colunas_cuidadores(cur)
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS solicitacoes (
@@ -141,7 +194,7 @@ def init_db():
                 170.00,
                 "Curso de Cuidador de Idosos (160h) + Primeiros Socorros",
                 "Cuidadora paciente e atenciosa, com experiência comprovada em rotina diária, higiene, alimentação e estímulo cognitivo.",
-                None,
+                _carregar_foto_asset(FOTOS_PADRAO_ASSETS["mariana@cuidabem.com"]),
                 None,
                 "certificado_mariana.pdf",
                 1,
@@ -164,7 +217,7 @@ def init_db():
                 170.00,
                 "Formação de Cuidador (120h) + Mobilidade Segura",
                 "Foco em transferências seguras, prevenção de quedas e acompanhamento humanizado em consultas e internações.",
-                None,
+                _carregar_foto_asset(FOTOS_PADRAO_ASSETS["carlos@cuidabem.com"]),
                 None,
                 "certificado_carlos.pdf",
                 1,
@@ -187,7 +240,7 @@ def init_db():
                 180.00,
                 "Formação Completa de Cuidador (200h) + Cuidados Paliativos",
                 "Dedicação integral ao bem-estar e dignidade da pessoa idosa, com excelente comunicação e pontualidade.",
-                None,
+                _carregar_foto_asset(FOTOS_PADRAO_ASSETS["fernanda@cuidabem.com"]),
                 None,
                 "certificado_fernanda.pdf",
                 1,
@@ -210,7 +263,7 @@ def init_db():
                 170.00,
                 "Curso de Cuidador de Idosos (160h) + Prevenção de Quedas",
                 "Experiência sólida em plantões noturnos, auxílio na locomoção e monitoramento de rotina prescrita.",
-                None,
+                _carregar_foto_asset(FOTOS_PADRAO_ASSETS["roberto@cuidabem.com"]),
                 None,
                 "certificado_roberto.pdf",
                 1,
@@ -259,6 +312,7 @@ def init_db():
             VALUES (?, ?, ?, ?, ?, ?)
         """, eventos_iniciais)
 
+    _preencher_fotos_padrao_vazias(cur)
     conn.commit()
     conn.close()
 
@@ -279,7 +333,16 @@ def salvar_config(chave, valor):
     conn.close()
 
 # --- AUTENTICAÇÃO E CADASTRO DO CUIDADOR ---
-def registrar_conta_cuidador(nome, cpf, email, senha, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None, aceite_biometria=1):
+def registrar_conta_cuidador(
+    nome, cpf, email, senha, telefone, cidade, bairro, experiencia_anos,
+    especialidades, valor_repasse_plantao, curso_info, bio,
+    foto_bytes=None,
+    doc_rg_bytes=None, doc_rg_nome=None,
+    doc_endereco_bytes=None, doc_endereco_nome=None,
+    doc_antecedentes_bytes=None, doc_antecedentes_nome=None,
+    doc_certificado_bytes=None, doc_certificado_nome=None,
+    aceite_biometria=1,
+):
     conn = get_connection()
     cur = conn.cursor()
     email_norm = email.strip().lower()
@@ -295,9 +358,20 @@ def registrar_conta_cuidador(nome, cpf, email, senha, telefone, cidade, bairro, 
 
     cur.execute("""
         INSERT INTO cuidadores 
-        (nome, cpf, email, senha_hash, codigo_verificacao, email_verificado, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
-        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
-    """, (nome.strip(), cpf_norm, email_norm, senha_hash, codigo, telefone.strip(), cidade.strip(), bairro.strip(), experiencia_anos, especialidades, valor_repasse_plantao, curso_info.strip(), bio.strip(), foto_bytes, doc_bytes, doc_nome, int(aceite_biometria)))
+        (nome, cpf, email, senha_hash, codigo_verificacao, email_verificado, telefone, cidade, bairro,
+         experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes,
+         doc_rg_bytes, doc_rg_nome, doc_endereco_bytes, doc_endereco_nome,
+         doc_antecedentes_bytes, doc_antecedentes_nome, doc_certificado_bytes, doc_certificado_nome,
+         aceite_biometria, status, nota, destaque)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
+    """, (
+        nome.strip(), cpf_norm, email_norm, senha_hash, codigo,
+        telefone.strip(), cidade.strip(), bairro.strip(),
+        experiencia_anos, especialidades, valor_repasse_plantao, curso_info.strip(), bio.strip(), foto_bytes,
+        doc_rg_bytes, doc_rg_nome, doc_endereco_bytes, doc_endereco_nome,
+        doc_antecedentes_bytes, doc_antecedentes_nome, doc_certificado_bytes, doc_certificado_nome,
+        int(aceite_biometria),
+    ))
     conn.commit()
     conn.close()
     return True, "Conta criada com sucesso! Verifique seu e-mail para ativar o acesso.", codigo
@@ -376,21 +450,48 @@ def obter_cuidadores_por_ids(ids_str):
     conn.close()
     return rows
 
-def atualizar_cuidador_completo_admin(cuidador_id, nome, telefone, cidade, bairro, experiencia_anos, especialidades, curso_info, bio, status, valor_repasse, nota, destaque, nova_foto_bytes=None):
+def atualizar_cuidador_completo_admin(
+    cuidador_id, nome, telefone, cidade, bairro, experiencia_anos, especialidades, curso_info, bio,
+    status, valor_repasse, nota, destaque,
+    nova_foto_bytes=None,
+    novo_rg=None,
+    novo_endereco=None,
+    novo_antecedentes=None,
+    novo_certificado=None,
+):
     conn = get_connection()
     cur = conn.cursor()
+
+    campos = [
+        "nome = ?", "telefone = ?", "cidade = ?", "bairro = ?",
+        "experiencia_anos = ?", "especialidades = ?", "curso_info = ?", "bio = ?",
+        "status = ?", "valor_repasse_plantao = ?", "nota = ?", "destaque = ?",
+        "email_verificado = 1",
+    ]
+    valores = [
+        nome.strip(), telefone.strip(), cidade.strip(), bairro.strip(),
+        int(experiencia_anos), especialidades.strip(), curso_info.strip(), bio.strip(),
+        status, float(valor_repasse), float(nota), int(destaque),
+    ]
+
     if nova_foto_bytes is not None:
-        cur.execute("""
-            UPDATE cuidadores 
-            SET nome = ?, telefone = ?, cidade = ?, bairro = ?, experiencia_anos = ?, especialidades = ?, curso_info = ?, bio = ?, status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, foto_bytes = ?, email_verificado = 1
-            WHERE id = ?
-        """, (nome.strip(), telefone.strip(), cidade.strip(), bairro.strip(), int(experiencia_anos), especialidades.strip(), curso_info.strip(), bio.strip(), status, float(valor_repasse), float(nota), int(destaque), nova_foto_bytes, cuidador_id))
-    else:
-        cur.execute("""
-            UPDATE cuidadores 
-            SET nome = ?, telefone = ?, cidade = ?, bairro = ?, experiencia_anos = ?, especialidades = ?, curso_info = ?, bio = ?, status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, email_verificado = 1
-            WHERE id = ?
-        """, (nome.strip(), telefone.strip(), cidade.strip(), bairro.strip(), int(experiencia_anos), especialidades.strip(), curso_info.strip(), bio.strip(), status, float(valor_repasse), float(nota), int(destaque), cuidador_id))
+        campos.append("foto_bytes = ?")
+        valores.append(nova_foto_bytes)
+    if novo_rg is not None:
+        campos.extend(["doc_rg_bytes = ?", "doc_rg_nome = ?"])
+        valores.extend([novo_rg[0], novo_rg[1]])
+    if novo_endereco is not None:
+        campos.extend(["doc_endereco_bytes = ?", "doc_endereco_nome = ?"])
+        valores.extend([novo_endereco[0], novo_endereco[1]])
+    if novo_antecedentes is not None:
+        campos.extend(["doc_antecedentes_bytes = ?", "doc_antecedentes_nome = ?"])
+        valores.extend([novo_antecedentes[0], novo_antecedentes[1]])
+    if novo_certificado is not None:
+        campos.extend(["doc_certificado_bytes = ?", "doc_certificado_nome = ?"])
+        valores.extend([novo_certificado[0], novo_certificado[1]])
+
+    valores.append(cuidador_id)
+    cur.execute(f"UPDATE cuidadores SET {', '.join(campos)} WHERE id = ?", valores)
     conn.commit()
     conn.close()
 
