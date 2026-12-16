@@ -242,7 +242,7 @@ with aba_inicio:
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Cuidadores Verificados", len(aprovados))
     m2.metric("Plantões Registrados", len(plantoes_todos))
-    m3.metric("Índice de Conformidade", "100% CBO 5162-10")
+    m3.metric("Conformidade Legal", "CBO 5162-10")
     m4.metric("Atendimento Regional", "ABC & Grande SP")
 
 # ==============================================================================
@@ -272,16 +272,11 @@ with aba_familia:
             )
 
     if exige_enfermagem:
-        st.error(
-            "🚨 **Alerta de Segurança Clínica (COREN / Lei nº 7.498/1986):**
+        st.error("""🚨 **Alerta de Segurança Clínica (COREN / Lei nº 7.498/1986):**
 
-"
-            "Procedimentos invasivos, manuseio de sondas, curativos complexos e medicações injetáveis **não podem ser executados por cuidadores** — "
-            "exigem profissional de Enfermagem sob supervisão de Enfermeiro.
+Procedimentos invasivos, manuseio de sondas, curativos complexos e medicações injetáveis **não podem ser executados por cuidadores** — exigem profissional de Enfermagem sob supervisão de Enfermeiro.
 
-"
-            "Desmarque a opção clínica acima caso deseje contratar um cuidador exclusivamente para acompanhamento e atividades da vida diária."
-        )
+Desmarque a opção clínica acima caso deseje contratar um cuidador exclusivamente para acompanhamento e atividades da vida diária.""")
     else:
         st.divider()
         st.subheader("Passo 2: Profissionais Verificados Disponíveis")
@@ -442,220 +437,5 @@ with aba_cuidador:
                 if not nome or not cpf or not bairro or not curso or not bio:
                     st.error("Preencha todos os campos obrigatórios marcados com *.")
                 else:
-                    foto_bytes = foto_upload.read() if foto_upload else None
-                    doc_bytes = doc_upload.read() if doc_upload else None
-                    doc_nome = doc_upload.name if doc_upload else "Não anexado"
+                    foto
 
-                    cadastrar_cuidador(
-                        nome=nome,
-                        cpf=cpf,
-                        telefone=telefone,
-                        cidade=cidade,
-                        bairro=bairro,
-                        experiencia_anos=int(experiencia),
-                        especialidades=", ".join(especialidades),
-                        valor_plantao=float(valor),
-                        curso_info=curso,
-                        bio=bio,
-                        foto_bytes=foto_bytes,
-                        doc_bytes=doc_bytes,
-                        doc_nome=doc_nome,
-                    )
-                    st.success("Cadastro enviado com sucesso! Nossa equipe técnica avaliará seus documentos.")
-
-    with col_plantao:
-        st.subheader("Registro de Rotina (Diário do Plantão)")
-        st.write("Atualize o prontuário diário de acompanhamento para tranquilidade da família:")
-
-        cuidadores_ativos = listar_cuidadores(status="aprovado")
-        if cuidadores_ativos:
-            with st.container(border=True):
-                cuidador_logado = st.selectbox(
-                    "Profissional logado:",
-                    options=cuidadores_ativos,
-                    format_func=lambda x: x["nome"],
-                    key="select_cuidador_plantao",
-                )
-                paciente_nome = st.text_input("Nome do paciente", value="Dona Helena")
-                evento = st.selectbox(
-                    "Evento / Atividade realizada",
-                    [
-                        "Check-in no Plantão",
-                        "Alimentação",
-                        "Hidratação (Água/Suco)",
-                        "Banho e Higiene",
-                        "Medicação Oral Prescrita",
-                        "Troca / Conforto",
-                        "Observação Geral",
-                        "Check-out do Plantão",
-                    ],
-                )
-                obs = st.text_input("Observação clínica/rotina", placeholder="Ex: Boa aceitação alimentar, sinais estáveis.")
-
-                if st.button("Publicar no Diário da Família", type="primary", use_container_width=True):
-                    registrar_evento_diario(cuidador_logado["id"], paciente_nome, evento, obs or "Realizado conforme protocolo.")
-                    st.success("Registro publicado em tempo real!")
-
-# ==============================================================================
-# ABA 4: BACK-END & PAINEL DE GESTÃO (ADMIN PROTEGIDO POR SENHA)
-# ==============================================================================
-with aba_backend:
-    st.subheader("⚙️ Back-end Administrativo & Gestão da Plataforma")
-
-    # Autenticação simples do Back-end
-    if "admin_autenticado" not in st.session_state:
-        st.session_state["admin_autenticado"] = False
-
-    if not st.session_state["admin_autenticado"]:
-        with st.container(border=True):
-            st.markdown("#### 🔒 Acesso Restrito à Diretoria / Equipe Técnica")
-            st.caption("Senha padrão inicial de teste: **admin123** (você pode alterar nas configurações após entrar).")
-            senha_digitada = st.text_input("Senha de acesso ao Back-end:", type="password")
-            senha_correta = os.environ.get("ADMIN_PASSWORD", "admin123")
-            if st.button("Entrar no Painel de Gestão", type="primary"):
-                if senha_digitada == senha_correta:
-                    st.session_state["admin_autenticado"] = True
-                    st.rerun()
-                else:
-                    st.error("Senha incorreta.")
-    else:
-        col_top_adm1, col_top_adm2 = st.columns([4, 1])
-        with col_top_adm1:
-            st.success("Sessão administrativa ativa — Gerenciamento completo habilitado.")
-        with col_top_adm2:
-            if st.button("Sair do Admin", use_container_width=True):
-                st.session_state["admin_autenticado"] = False
-                st.rerun()
-
-        sub_dash, sub_prof, sub_plantoes, sub_cms = st.tabs([
-            "📊 Dashboard & Financeiro",
-            "🛡️ Curadoria & Profissionais",
-            "📋 Plantões & Contratos",
-            "🎨 Configurações do Site (CMS)",
-        ])
-
-        # --- SUB-ABA 1: DASHBOARD & FINANCEIRO ---
-        with sub_dash:
-            todos_cuidadores = listar_cuidadores(status="todos")
-            todos_plantoes = listar_plantoes()
-
-            aprov_qtd = sum(1 for c in todos_cuidadores if c["status"] == "aprovado")
-            pend_qtd = sum(1 for c in todos_cuidadores if c["status"] == "pendente")
-            faturamento_bruto = sum(p["valor_total"] for p in todos_plantoes)
-            receita_plataforma = sum(p["taxa_plataforma"] for p in todos_plantoes)
-
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric("Profissionais Ativos", aprov_qtd)
-            k2.metric("Aguardando Curadoria", pend_qtd)
-            k3.metric("Volume Movimentado", f"R$ {faturamento_bruto:.2f}")
-            k4.metric(f"Receita Plataforma ({cfg['taxa_percentual']}%)", f"R$ {receita_plataforma:.2f}")
-
-            st.divider()
-            st.markdown("#### Exportação de Relatórios (CSV)")
-            if todos_cuidadores:
-                df_c = pd.DataFrame([{k: v for k, v in c.items() if k not in ("foto_bytes", "doc_bytes")} for c in todos_cuidadores])
-                st.download_button(
-                    "📥 Baixar Base de Cuidadores (CSV)",
-                    data=df_c.to_csv(index=False).encode("utf-8"),
-                    file_name="relatorio_cuidadores.csv",
-                    mime="text/csv",
-                )
-
-        # --- SUB-ABA 2: CURADORIA & GESTÃO DE PROFISSIONAIS ---
-        with sub_prof:
-            filtro_st = st.selectbox("Filtrar profissionais por status:", ["todos", "pendente", "aprovado", "recusado"])
-            lista_prof = listar_cuidadores(status=filtro_st)
-
-            if not lista_prof:
-                st.info("Nenhum profissional encontrado neste filtro.")
-            else:
-                for p in lista_prof:
-                    with st.container(border=True):
-                        c_img, c_dados, c_ctrl = st.columns([1, 2.5, 1.5])
-                        with c_img:
-                            if p.get("foto_bytes"):
-                                st.image(p["foto_bytes"], use_container_width=True)
-                            else:
-                                st.info("Sem foto")
-                        with c_dados:
-                            st.markdown(f"#### {p['nome']} (`{p['status'].upper()}`)")
-                            st.write(f"**CPF:** {p['cpf']} | **WhatsApp:** {p.get('telefone', '-')}")
-                            st.write(f"**Local:** {p['cidade']} - {p['bairro']} | **Exp:** {p['experiencia_anos']} anos")
-                            st.write(f"**Formação:** {p['curso_info']}")
-                            st.caption(p["bio"])
-                            if p.get("doc_bytes"):
-                                st.download_button(
-                                    f"📎 Baixar Anexo ({p.get('doc_nome', 'doc')})",
-                                    data=p["doc_bytes"],
-                                    file_name=p.get("doc_nome", "documento"),
-                                    key=f"adm_dl_{p['id']}",
-                                )
-                        with c_ctrl:
-                            novo_st = st.selectbox(
-                                "Status",
-                                ["pendente", "aprovado", "recusado"],
-                                index=["pendente", "aprovado", "recusado"].index(p["status"]),
-                                key=f"st_{p['id']}",
-                            )
-                            novo_val = st.number_input("Valor Plantão (R$)", value=float(p["valor_plantao"]), step=5.0, key=f"val_{p['id']}")
-                            nova_nota = st.number_input("Nota (1 a 5)", min_value=1.0, max_value=5.0, value=float(p["nota"]), step=0.1, key=f"nt_{p['id']}")
-                            novo_dest = st.checkbox("Destacar na vitrine", value=bool(p.get("destaque", 0)), key=f"dst_{p['id']}")
-
-                            b_save, b_del = st.columns(2)
-                            with b_save:
-                                if st.button("Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
-                                    atualizar_cuidador_admin(p["id"], novo_st, novo_val, nova_nota, novo_dest)
-                                    st.rerun()
-                            with b_del:
-                                if st.button("Excluir", key=f"dl_{p['id']}", use_container_width=True):
-                                    excluir_cuidador(p["id"])
-                                    st.rerun()
-
-        # --- SUB-ABA 3: PLANTÕES & CONTRATOS ---
-        with sub_plantoes:
-            st.markdown("#### Histórico de Contratações e Status dos Plantões")
-            plantoes_lista = listar_plantoes()
-            if not plantoes_lista:
-                st.info("Nenhum plantão contratado ainda.")
-            else:
-                for pl in plantoes_lista:
-                    with st.container(border=True):
-                        p_col1, p_col2 = st.columns([3, 1.2])
-                        with p_col1:
-                            st.markdown(f"**Contrato #{pl['id']:04d}** — Paciente: **{pl['paciente_nome']}** | Cuidador(a): **{pl.get('cuidador_nome', 'N/A')}**")
-                            st.write(f"Contratante: {pl['familia_nome']} (CPF: {pl['familia_cpf']} | Tel: {pl.get('familia_telefone', '-')})")
-                            st.write(f"Início: **{pl['data_inicio']}** | Turno: **{pl['turno']}** | Valor Total: **R$ {pl['valor_total']:.2f}** (Taxa: R$ {pl['taxa_plataforma']:.2f})")
-                        with p_col2:
-                            st_atual = pl.get("status_plantao", "Confirmado")
-                            opcoes_pl = ["Confirmado", "Em Andamento", "Concluído", "Cancelado"]
-                            idx_pl = opcoes_pl.index(st_atual) if st_atual in opcoes_pl else 0
-                            novo_st_pl = st.selectbox("Situação", opcoes_pl, index=idx_pl, key=f"pl_st_{pl['id']}")
-                            if st.button("Atualizar Status", key=f"pl_btn_{pl['id']}", use_container_width=True):
-                                atualizar_status_plantao(pl["id"], novo_st_pl)
-                                st.rerun()
-
-        # --- SUB-ABA 4: CONFIGURAÇÕES DO SITE (CMS) ---
-        with sub_cms:
-            st.markdown("#### Gerenciador de Conteúdo e Regras de Negócio (CMS)")
-            st.write("Altere os textos institucionais da capa, telefone de suporte e taxa de intermediação sem precisar mexer no código:")
-
-            with st.form("form_cms"):
-                novo_nome_marca = st.text_input("Nome da Plataforma", value=cfg["nome_marca"])
-                novo_aviso = st.text_input("Faixa de aviso no topo", value=cfg["aviso_topo"])
-                novo_slogan = st.text_input("Título principal da capa (Hero)", value=cfg["slogan"])
-                novo_subtitulo = st.text_area("Subtítulo da capa", value=cfg["subtitulo"])
-                c_cms1, c_cms2 = st.columns(2)
-                with c_cms1:
-                    novo_whats = st.text_input("WhatsApp de Suporte", value=cfg["whatsapp_suporte"])
-                with c_cms2:
-                    nova_taxa = st.number_input("Taxa de Intermediação da Plataforma (%)", min_value=0, max_value=50, value=int(cfg["taxa_percentual"]))
-
-                if st.form_submit_button("💾 Salvar Alterações no Site", type="primary", use_container_width=True):
-                    salvar_config("nome_marca", novo_nome_marca)
-                    salvar_config("aviso_topo", novo_aviso)
-                    salvar_config("slogan", novo_slogan)
-                    salvar_config("subtitulo", novo_subtitulo)
-                    salvar_config("whatsapp_suporte", novo_whats)
-                    salvar_config("taxa_percentual", nova_taxa)
-                    st.success("Configurações atualizadas! Recarregando visual...")
-                    st.rerun()
