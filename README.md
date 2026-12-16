@@ -1,3 +1,4 @@
-# CuidaBem v4 — Autenticação de Cuidadores, Verificação por E-mail & Gestão de Agência
+# CuidaBem v5 — Edição de Cadastro/Foto no Admin, Suporte WebP & Autenticação
 
-Versão com área privada de login/cadastro de cuidadores, senha criptografada (PBKDF2), verificação de e-mail por código de 6 dígitos e isolamento de escalas.
+- Suporte completo a fotos da galeria (JPG, PNG e WebP) com otimização automática via Pillow.
+- Edição completa de dados e upload/substituição de foto oficial dentro do Banco de Cuidadores no Back-end.

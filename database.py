@@ -20,7 +20,7 @@ def gerar_hash_senha(senha, salt_hex=None):
 def verificar_senha(senha_digitada, senha_armazenada):
     if not senha_armazenada or "$" not in senha_armazenada:
         return False
-    salt_hex, hash_esperado = senha_armazenada.split("$", 1)
+    salt_hex, _ = senha_armazenada.split("$", 1)
     novo_hash = gerar_hash_senha(senha_digitada, salt_hex)
     return novo_hash == senha_armazenada
 
@@ -376,21 +376,21 @@ def obter_cuidadores_por_ids(ids_str):
     conn.close()
     return rows
 
-def atualizar_cuidador_admin(cuidador_id, status, valor_repasse, nota, destaque, forcar_email_ok=True):
+def atualizar_cuidador_completo_admin(cuidador_id, nome, telefone, cidade, bairro, experiencia_anos, especialidades, curso_info, bio, status, valor_repasse, nota, destaque, nova_foto_bytes=None):
     conn = get_connection()
     cur = conn.cursor()
-    if forcar_email_ok:
+    if nova_foto_bytes is not None:
         cur.execute("""
             UPDATE cuidadores 
-            SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, email_verificado = 1
+            SET nome = ?, telefone = ?, cidade = ?, bairro = ?, experiencia_anos = ?, especialidades = ?, curso_info = ?, bio = ?, status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, foto_bytes = ?, email_verificado = 1
             WHERE id = ?
-        """, (status, valor_repasse, nota, int(destaque), cuidador_id))
+        """, (nome.strip(), telefone.strip(), cidade.strip(), bairro.strip(), int(experiencia_anos), especialidades.strip(), curso_info.strip(), bio.strip(), status, float(valor_repasse), float(nota), int(destaque), nova_foto_bytes, cuidador_id))
     else:
         cur.execute("""
             UPDATE cuidadores 
-            SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?
+            SET nome = ?, telefone = ?, cidade = ?, bairro = ?, experiencia_anos = ?, especialidades = ?, curso_info = ?, bio = ?, status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, email_verificado = 1
             WHERE id = ?
-        """, (status, valor_repasse, nota, int(destaque), cuidador_id))
+        """, (nome.strip(), telefone.strip(), cidade.strip(), bairro.strip(), int(experiencia_anos), especialidades.strip(), curso_info.strip(), bio.strip(), status, float(valor_repasse), float(nota), int(destaque), cuidador_id))
     conn.commit()
     conn.close()
 

@@ -11,7 +11,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
 
-    # Cabeçalho Institucional
     pdf.set_fill_color(27, 73, 101)
     pdf.rect(0, 0, 210, 28, "F")
     pdf.set_text_color(255, 255, 255)
@@ -24,7 +23,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     pdf.set_text_color(30, 41, 59)
     pdf.set_y(35)
 
-    # Bloco 1: Partes
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("1. IDENTIFICAÇÃO DAS PARTES"), ln=True)
     pdf.set_font("Helvetica", "", 10)
@@ -34,7 +32,6 @@ PESSOA ASSISTIDA (Paciente): {solicitacao['paciente_nome']}
 LOCAL DO ATENDIMENTO: {solicitacao['cidade_atendimento']} - {solicitacao['bairro_atendimento']}"""))
     pdf.ln(4)
 
-    # Bloco 2: Escala e Valores
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("2. MODALIDADE, ESCALA E INVESTIMENTO"), ln=True)
     pdf.set_font("Helvetica", "", 10)
@@ -45,7 +42,6 @@ Investimento Total do Pacote: R$ {solicitacao['valor_total_cliente']:.2f} (inclu
 Necessidades da Triagem: {solicitacao['observacoes_triagem'] or 'Acompanhamento geral de rotina diária.'}"""))
     pdf.ln(4)
 
-    # Bloco 3: Profissionais Escalados pela Agência
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("3. EQUIPE DE CUIDADORES DESIGNADOS PELA CUIDABEM"), ln=True)
     pdf.set_font("Helvetica", "", 9.5)
@@ -58,7 +54,6 @@ Necessidades da Triagem: {solicitacao['observacoes_triagem'] or 'Acompanhamento 
         pdf.multi_cell(0, 5.5, _limpar_texto("Equipe em fase final de alocação pela diretoria técnica da CuidaBem."))
     pdf.ln(4)
 
-    # Bloco 4: Escopo Legal
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("4. ESCOPO DE ATUAÇÃO E SEGURANÇA CLÍNICA (CBO 5162-10)"), ln=True)
     pdf.set_font("Helvetica", "", 9.5)
@@ -67,7 +62,6 @@ Necessidades da Triagem: {solicitacao['observacoes_triagem'] or 'Acompanhamento 
 4.3. Todos os profissionais designados realizam validação de presença no início e término de cada plantão por meio de registro fotográfico ao vivo e geolocalização para segurança da família."""))
     pdf.ln(12)
 
-    # Assinaturas
     pdf.set_font("Helvetica", "", 10)
     pdf.cell(90, 6, "________________________________________", align="C")
     pdf.cell(10, 6, "")

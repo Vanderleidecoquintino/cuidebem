@@ -1,6 +1,8 @@
+import io
 import os
 import smtplib
 from email.message import EmailMessage
+from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
 from datetime import date
@@ -14,7 +16,7 @@ from database import (
     obter_cuidador_por_id,
     listar_cuidadores,
     obter_cuidadores_por_ids,
-    atualizar_cuidador_admin,
+    atualizar_cuidador_completo_admin,
     excluir_cuidador,
     criar_solicitacao,
     listar_solicitacoes,
@@ -36,6 +38,23 @@ st.set_page_config(
 
 init_db()
 cfg = obter_configs()
+
+def processar_imagem_upload(uploaded_file):
+    """Converte JPG/PNG/WebP de celular, corrige rotação EXIF e otimiza para JPEG leve."""
+    if not uploaded_file:
+        return None
+    try:
+        raw_bytes = uploaded_file.getvalue()
+        img = Image.open(io.BytesIO(raw_bytes))
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "P", "LA"):
+            img = img.convert("RGB")
+        img.thumbnail((600, 600))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        return buf.getvalue()
+    except Exception:
+        return uploaded_file.getvalue()
 
 def enviar_email_verificacao(destinatario, nome, codigo):
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -237,6 +256,8 @@ with aba_inicio:
                 </div>
             </div>
             """, unsafe_allow_html=True)
+
+    st.info("📌 **Acesso Rápido:** Famílias solicitam orçamento e escala na aba **👨‍👩‍👧 Área da Família** | Profissionais criam conta ou fazem check-in facial na aba **🤝 Área do Cuidador**.")
 
     p1, p2, p3 = st.columns(3, gap="medium")
     with p1:
@@ -457,7 +478,6 @@ with aba_cuidador:
     if "cuidador_logado_id" not in st.session_state:
         st.session_state["cuidador_logado_id"] = None
 
-    # --- SE O CUIDADOR NÃO ESTIVER LOGADO ---
     if not st.session_state["cuidador_logado_id"]:
         st.subheader("🤝 Portal do Profissional Cuidador")
         st.write("Acesse sua área restrita com e-mail e senha verificados, ou faça seu credenciamento para integrar nossa equipe.")
@@ -518,8 +538,8 @@ with aba_cuidador:
                 bio = st.text_area("Apresentação profissional *", placeholder="Descreva sua experiência com pacientes e disponibilidade de escala (12x36 dia/noite)...")
 
                 st.markdown("**Documentação e Foto Oficial para Biometria:**")
-                foto_upload = st.file_uploader("Foto de rosto nítida (servirá de base para seu check-in facial) *", type=["jpg", "jpeg", "png"])
-                doc_upload = st.file_uploader("Certificado de curso / RG / Antecedentes (PDF, JPG ou PNG)", type=["pdf", "jpg", "jpeg", "png"])
+                foto_upload = st.file_uploader("Foto de rosto nítida (JPG, PNG ou WebP da galeria) *", type=["jpg", "jpeg", "png", "webp"])
+                doc_upload = st.file_uploader("Certificado de curso / RG / Antecedentes (PDF, JPG, PNG ou WebP)", type=["pdf", "jpg", "jpeg", "png", "webp"])
 
                 aceite_bio = st.checkbox("Declaro que as informações são verdadeiras e concordo com o uso de selfie ao vivo + localização GPS no início e fim dos plantões para segurança dos pacientes (LGPD).")
 
@@ -533,8 +553,8 @@ with aba_cuidador:
                     elif not aceite_bio:
                         st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
                     else:
-                        foto_bytes = foto_upload.read() if foto_upload else None
-                        doc_bytes = doc_upload.read() if doc_upload else None
+                        foto_bytes = processar_imagem_upload(foto_upload) if foto_upload else None
+                        doc_bytes = doc_upload.getvalue() if doc_upload else None
                         doc_nome = doc_upload.name if doc_upload else "Não anexado"
 
                         ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
@@ -563,7 +583,7 @@ with aba_cuidador:
                             if enviado_smtp:
                                 st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
                             else:
-                                st.success(f"{msg_cad} Como o servidor de e-mail SMTP ainda não foi configurado nos Secrets, use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
+                                st.success(f"{msg_cad} Use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
 
         with tab_verificar_email:
             with st.container(border=True):
@@ -578,7 +598,6 @@ with aba_cuidador:
                     else:
                         st.error(msg_v)
 
-    # --- SE O CUIDADOR ESTIVER LOGADO (SESSÃO PRIVADA E ISOLADA) ---
     else:
         cuidador_logado = obter_cuidador_por_id(st.session_state["cuidador_logado_id"])
         if not cuidador_logado:
@@ -593,7 +612,6 @@ with aba_cuidador:
                 st.session_state["cuidador_logado_id"] = None
                 st.rerun()
 
-        # Trava de aprovação da curadoria técnica
         if cuidador_logado["status"] == "pendente":
             st.warning("""⏳ **Seu cadastro está em análise pela nossa Curadoria Técnica.**
 
@@ -601,7 +619,6 @@ Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus ce
         elif cuidador_logado["status"] == "recusado":
             st.error("❌ Seu credenciamento não foi aprovado pela curadoria técnica no momento. Entre em contato com o suporte da CuidaBem caso precise reenviar algum documento.")
         else:
-            # Profissional APROVADO — vê apenas os contratos onde foi escalado
             meus_contratos = listar_solicitacoes_do_cuidador(cuidador_logado["id"])
 
             if not meus_contratos:
@@ -631,11 +648,12 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             placeholder="Ex: Rua das Flores, 120 - Centro, Diadema",
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
+                        st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
                         selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
 
                         if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", use_container_width=True):
                             if not selfie_foto:
-                                st.error("É obrigatório capturar a selfie ao vivo pela câmera para validar o check-in/check-out.")
+                                st.error("Toque primeiro no botão branco 'Take Photo' abaixo da câmera para capturar sua selfie antes de confirmar.")
                             else:
                                 registrar_ponto_facial(
                                     solicitacao_id=sol_atual["id"],
@@ -705,7 +723,7 @@ with aba_backend:
         sub_alocacao, sub_biometria, sub_prof, sub_dash, sub_cms = st.tabs([
             "📅 Pedidos & Alocação de Equipe",
             "📸 Auditoria Check-in Facial",
-            "🛡️ Banco de Cuidadores",
+            "🛡️ Banco de Cuidadores (Editar/Aprovar)",
             "📊 Financeiro & Relatórios",
             "🎨 Regras & Taxas (CMS)",
         ])
@@ -798,31 +816,47 @@ with aba_backend:
                             st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
 
         with sub_prof:
+            st.markdown("#### Curadoria, Edição de Dados e Foto Oficial dos Cuidadores")
             filtro_st = st.selectbox("Filtrar por status:", ["todos", "pendente", "aprovado", "recusado"])
             lista_prof = listar_cuidadores(status=filtro_st)
 
             for p in lista_prof:
                 with st.container(border=True):
-                    c_img, c_dados, c_ctrl = st.columns([1, 2.5, 1.5])
+                    c_img, c_dados, c_ctrl = st.columns([1.1, 2.4, 1.5])
                     with c_img:
                         if p.get("foto_bytes"):
                             st.image(p["foto_bytes"], use_container_width=True)
                         else:
-                            st.info("Sem foto")
-                    with c_dados:
-                        verif_txt = "✅ E-mail Verificado" if p.get("email_verificado") else "⚠️ E-mail Pendente"
-                        st.markdown(f"#### {p['nome']} (`{p['status'].upper()}`) — {verif_txt}")
-                        st.write(f"**E-mail:** {p.get('email', '-')} | **CPF:** {p['cpf']} | **WhatsApp:** {p.get('telefone', '-')}")
-                        st.write(f"**Local:** {p['cidade']} - {p['bairro']} | **Exp:** {p['experiencia_anos']} anos")
-                        st.write(f"**Formação:** {p['curso_info']}")
-                        st.caption(p["bio"])
+                            st.warning("Sem foto oficial")
+                        nova_foto_up = st.file_uploader(
+                            "Subir / Trocar Foto (JPG/PNG/WebP)",
+                            type=["jpg", "jpeg", "png", "webp"],
+                            key=f"up_foto_{p['id']}",
+                        )
                         if p.get("doc_bytes"):
                             st.download_button(
-                                f"📎 Baixar Documento ({p.get('doc_nome', 'doc')})",
+                                f"📎 Baixar Doc ({p.get('doc_nome', 'doc')})",
                                 data=p["doc_bytes"],
                                 file_name=p.get("doc_nome", "documento"),
                                 key=f"adm_dl_{p['id']}",
+                                use_container_width=True,
                             )
+                    with c_dados:
+                        verif_txt = "✅ E-mail Verificado" if p.get("email_verificado") else "⚠️ E-mail Pendente"
+                        st.markdown(f"#### #{p['id']} — {p['nome']} (`{p['status'].upper()}`) — {verif_txt}")
+                        st.caption(f"E-mail: {p.get('email', '-')} | CPF: {p['cpf']}")
+                        ed_nome = st.text_input("Nome completo:", value=p["nome"], key=f"ed_nome_{p['id']}")
+                        ec1, ec2, ec3 = st.columns(3)
+                        with ec1:
+                            ed_tel = st.text_input("WhatsApp:", value=p.get("telefone", ""), key=f"ed_tel_{p['id']}")
+                        with ec2:
+                            ed_cid = st.text_input("Cidade:", value=p["cidade"], key=f"ed_cid_{p['id']}")
+                        with ec3:
+                            ed_bai = st.text_input("Bairro:", value=p["bairro"], key=f"ed_bai_{p['id']}")
+                        ed_esp = st.text_input("Especialidades:", value=p["especialidades"], key=f"ed_esp_{p['id']}")
+                        ed_cur = st.text_input("Formação:", value=p["curso_info"], key=f"ed_cur_{p['id']}")
+                        ed_bio = st.text_area("Bio / Apresentação:", value=p["bio"], height=75, key=f"ed_bio_{p['id']}")
+
                     with c_ctrl:
                         novo_st = st.selectbox(
                             "Status",
@@ -830,17 +864,35 @@ with aba_backend:
                             index=["pendente", "aprovado", "recusado"].index(p["status"]),
                             key=f"st_{p['id']}",
                         )
-                        novo_val = st.number_input("Repasse Plantão 12h (R$)", value=float(p["valor_repasse_plantao"]), step=5.0, key=f"val_{p['id']}")
+                        ed_exp = st.number_input("Anos Exp.", min_value=0, max_value=50, value=int(p["experiencia_anos"]), key=f"ed_exp_{p['id']}")
+                        novo_val = st.number_input("Repasse 12h (R$)", value=float(p["valor_repasse_plantao"]), step=5.0, key=f"val_{p['id']}")
                         nova_nota = st.number_input("Nota (1 a 5)", min_value=1.0, max_value=5.0, value=float(p["nota"]), step=0.1, key=f"nt_{p['id']}")
                         novo_dest = st.checkbox("Destacar na vitrine", value=bool(p.get("destaque", 0)), key=f"dst_{p['id']}")
 
                         b_save, b_del = st.columns(2)
                         with b_save:
-                            if st.button("Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
-                                atualizar_cuidador_admin(p["id"], novo_st, novo_val, nova_nota, novo_dest, forcar_email_ok=True)
+                            if st.button("💾 Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
+                                foto_tratada = processar_imagem_upload(nova_foto_up) if nova_foto_up else None
+                                atualizar_cuidador_completo_admin(
+                                    cuidador_id=p["id"],
+                                    nome=ed_nome,
+                                    telefone=ed_tel,
+                                    cidade=ed_cid,
+                                    bairro=ed_bai,
+                                    experiencia_anos=ed_exp,
+                                    especialidades=ed_esp,
+                                    curso_info=ed_cur,
+                                    bio=ed_bio,
+                                    status=novo_st,
+                                    valor_repasse=novo_val,
+                                    nota=nova_nota,
+                                    destaque=novo_dest,
+                                    nova_foto_bytes=foto_tratada,
+                                )
+                                st.success("Cadastro atualizado!")
                                 st.rerun()
                         with b_del:
-                            if st.button("Excluir", key=f"dl_{p['id']}", use_container_width=True):
+                            if st.button("🗑️ Excluir", key=f"dl_{p['id']}", use_container_width=True):
                                 excluir_cuidador(p["id"])
                                 st.rerun()
 
