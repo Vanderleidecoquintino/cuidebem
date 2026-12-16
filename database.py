@@ -12,7 +12,6 @@ def init_db():
     conn = get_connection()
     cur = conn.cursor()
 
-    # Tabela de Configurações do Site (CMS / Regras de Negócio)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS site_config (
             chave TEXT PRIMARY KEY,
@@ -20,7 +19,6 @@ def init_db():
         )
     """)
 
-    # Tabela de Cuidadores
     cur.execute("""
         CREATE TABLE IF NOT EXISTS cuidadores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,7 +42,6 @@ def init_db():
         )
     """)
 
-    # Tabela de Solicitações / Contratos da Agência
     cur.execute("""
         CREATE TABLE IF NOT EXISTS solicitacoes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,7 +65,6 @@ def init_db():
         )
     """)
 
-    # Tabela de Auditoria de Check-in e Check-out (Selfie ao Vivo + GPS)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS registros_ponto (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,7 +78,6 @@ def init_db():
         )
     """)
 
-    # Tabela de Registros do Diário de Plantão
     cur.execute("""
         CREATE TABLE IF NOT EXISTS diario_plantao (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,7 +90,6 @@ def init_db():
         )
     """)
 
-    # Configurações padrão do CMS
     configs_padrao = {
         "nome_marca": "CuidaBem",
         "slogan": "Cuidadores Verificados com Gestão Profissional",
@@ -108,7 +102,6 @@ def init_db():
     for k, v in configs_padrao.items():
         cur.execute("INSERT OR IGNORE INTO site_config (chave, valor) VALUES (?, ?)", (k, v))
 
-    # Insere dados iniciais se o banco estiver vazio
     cur.execute("SELECT COUNT(*) as total FROM cuidadores")
     if cur.fetchone()["total"] == 0:
         iniciais = [
@@ -195,7 +188,6 @@ def init_db():
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, iniciais)
 
-        # Solicitação exemplo já alocada para demonstrar no Diário e Check-in
         cur.execute("""
             INSERT INTO solicitacoes
             (familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, cuidadores_alocados, status_solicitacao, observacoes_triagem, criado_em)
@@ -233,7 +225,6 @@ def init_db():
     conn.commit()
     conn.close()
 
-# --- FUNÇÕES DE CMS / CONFIGURAÇÃO DO SITE ---
 def obter_configs():
     conn = get_connection()
     cur = conn.cursor()
@@ -249,7 +240,6 @@ def salvar_config(chave, valor):
     conn.commit()
     conn.close()
 
-# --- FUNÇÕES DE CUIDADORES ---
 def listar_cuidadores(status=None, cidade=None):
     conn = get_connection()
     cur = conn.cursor()
@@ -312,7 +302,6 @@ def excluir_cuidador(cuidador_id):
     conn.commit()
     conn.close()
 
-# --- FUNÇÕES DE SOLICITAÇÕES & ALOCAÇÃO DE ESCALA ---
 def criar_solicitacao(familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, observacoes_triagem):
     conn = get_connection()
     cur = conn.cursor()
@@ -347,7 +336,6 @@ def atualizar_alocacao_solicitacao(solicitacao_id, ids_cuidadores_lista, novo_st
     conn.commit()
     conn.close()
 
-# --- FUNÇÕES DE CHECK-IN / CHECK-OUT COM BIOMETRIA FACIAL + GPS ---
 def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao):
     conn = get_connection()
     cur = conn.cursor()
@@ -378,7 +366,6 @@ def listar_registros_ponto(solicitacao_id=None):
     conn.close()
     return rows
 
-# --- FUNÇÕES DO DIÁRIO ---
 def listar_diario(solicitacao_id):
     conn = get_connection()
     cur = conn.cursor()

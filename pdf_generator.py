@@ -53,8 +53,7 @@ Necessidades da Triagem: {solicitacao['observacoes_triagem'] or 'Acompanhamento 
         linhas_eq = []
         for idx, c in enumerate(cuidadores_escalados, start=1):
             linhas_eq.append(f"Profissional {idx}: {c['nome']} | CPF: {c['cpf']} | Formação: {c['curso_info']}")
-        pdf.multi_cell(0, 5.5, _limpar_texto("
-".join(linhas_eq)))
+        pdf.multi_cell(0, 5.5, _limpar_texto(chr(10).join(linhas_eq)))
     else:
         pdf.multi_cell(0, 5.5, _limpar_texto("Equipe em fase final de alocação pela diretoria técnica da CuidaBem."))
     pdf.ln(4)

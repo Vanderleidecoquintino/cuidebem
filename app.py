@@ -28,13 +28,9 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Inicializa banco de dados e configurações
 init_db()
 cfg = obter_configs()
 
-# ==============================================================================
-# ESTILO VISUAL FORMAL E INSTITUCIONAL
-# ==============================================================================
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
@@ -152,7 +148,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Barra superior institucional
 st.markdown(f"""
 <div class="top-bar">
     <span>🩺 <strong>{cfg['nome_marca']}</strong> &nbsp;|&nbsp; {cfg['aviso_topo']}</span>
@@ -300,7 +295,6 @@ Procedimentos invasivos, manuseio de sondas, curativos complexos e medicações 
 
 Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamente para acompanhamento e atividades da vida diária.""")
     else:
-        # Cálculo automático de plantões, equipe e valores com taxa da agência
         valor_base_repasse = float(cfg.get("valor_base_plantao_12h", 170))
         taxa_adm_pct = float(cfg.get("taxa_administracao", 25))
 
@@ -326,7 +320,6 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
             explicacao_escala = "1 plantão de 12h com 1 profissional designado pela coordenação."
 
         repasse_total = round(qtd_plantoes * valor_base_repasse, 2)
-        # Cálculo de margem sobre o preço final (Preço Final = Repasse / (1 - taxa%))
         fator = max(0.1, 1.0 - (taxa_adm_pct / 100.0))
         valor_total_cliente = round(repasse_total / fator, 2)
         taxa_agencia_valor = round(valor_total_cliente - repasse_total, 2)
@@ -340,10 +333,9 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
             oc2.metric("Total de Plantões (12h)", f"{qtd_plantoes} plantões")
             oc3.metric("Valor por Plantão (12h)", f"R$ {valor_unitario_cliente:.2f}")
             oc4.metric("Investimento Total", f"R$ {valor_total_cliente:.2f}")
-            st.info(f"📋 **Como funciona esta escala:** {explicacao_escala}
+            st.info(f"""📋 **Como funciona esta escala:** {explicacao_escala}
 
-"
-                    f"🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital e substituição garantida em caso de imprevistos.")
+🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital e substituição garantida em caso de imprevistos.""")
 
             with st.form("form_solicitar_atendimento"):
                 st.markdown("#### Solicitar Atendimento à Coordenação CuidaBem")
@@ -605,7 +597,6 @@ with aba_backend:
             "🎨 Regras & Taxas (CMS)",
         ])
 
-        # --- SUB-ABA 1: PEDIDOS DAS FAMÍLIAS & INDICAÇÃO DE CUIDADORES ---
         with sub_alocacao:
             st.markdown("#### Solicitações de Famílias — Indique os Cuidadores Disponíveis")
             st.write("Selecione os profissionais aprovados para compor a escala de cada cliente e gere o contrato formal:")
@@ -663,7 +654,6 @@ with aba_backend:
                                     use_container_width=True,
                                 )
 
-        # --- SUB-ABA 2: AUDITORIA DE CHECK-IN / CHECK-OUT FACIAL ---
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
             st.write("Compare lado a lado a foto oficial do cadastro com a selfie capturada ao vivo na casa do paciente:")
@@ -694,7 +684,6 @@ with aba_backend:
                             st.write(f"📍 **Localização GPS:** `{pt.get('localizacao_gps', '-')}`")
                             st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
 
-        # --- SUB-ABA 3: BANCO DE CUIDADORES ---
         with sub_prof:
             filtro_st = st.selectbox("Filtrar por status:", ["todos", "pendente", "aprovado", "recusado"])
             lista_prof = listar_cuidadores(status=filtro_st)
@@ -741,13 +730,11 @@ with aba_backend:
                                 excluir_cuidador(p["id"])
                                 st.rerun()
 
-        # --- SUB-ABA 4: FINANCEIRO & RELATÓRIOS ---
         with sub_dash:
             todos_cuidadores = listar_cuidadores(status="todos")
             todas_sol = listar_solicitacoes()
 
             aprov_qtd = sum(1 for c in todos_cuidadores if c["status"] == "aprovado")
-            pend_qtd = sum(1 for c in todos_cuidadores if c["status"] == "pendente")
             faturamento_bruto = sum(s["valor_total_cliente"] for s in todas_sol)
             repasse_equipe = sum(s["valor_repasse_total"] for s in todas_sol)
             lucro_agencia = sum(s["taxa_agencia_valor"] for s in todas_sol)
@@ -768,7 +755,6 @@ with aba_backend:
                     mime="text/csv",
                 )
 
-        # --- SUB-ABA 5: CONFIGURAÇÕES DO SITE & TAXAS (CMS) ---
         with sub_cms:
             st.markdown("#### Configurações de Preço, Taxa da Agência e Textos do Site")
             st.write("Altere taxas e valores sem modificar o front-end:")
