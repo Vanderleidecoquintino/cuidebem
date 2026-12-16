@@ -1,4 +1,7 @@
 import sqlite3
+import hashlib
+import os
+import random
 from datetime import datetime
 
 DB_NAME = "cuidabem.db"
@@ -7,6 +10,19 @@ def get_connection():
     conn = sqlite3.connect(DB_NAME, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
+
+def gerar_hash_senha(senha, salt_hex=None):
+    if not salt_hex:
+        salt_hex = os.urandom(16).hex()
+    dk = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), bytes.fromhex(salt_hex), 100_000)
+    return f"{salt_hex}${dk.hex()}"
+
+def verificar_senha(senha_digitada, senha_armazenada):
+    if not senha_armazenada or "$" not in senha_armazenada:
+        return False
+    salt_hex, hash_esperado = senha_armazenada.split("$", 1)
+    novo_hash = gerar_hash_senha(senha_digitada, salt_hex)
+    return novo_hash == senha_armazenada
 
 def init_db():
     conn = get_connection()
@@ -23,7 +39,11 @@ def init_db():
         CREATE TABLE IF NOT EXISTS cuidadores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nome TEXT NOT NULL,
-            cpf TEXT NOT NULL,
+            cpf TEXT UNIQUE NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            senha_hash TEXT NOT NULL,
+            codigo_verificacao TEXT,
+            email_verificado INTEGER DEFAULT 0,
             telefone TEXT DEFAULT '(11) 99999-0000',
             cidade TEXT NOT NULL,
             bairro TEXT NOT NULL,
@@ -104,10 +124,15 @@ def init_db():
 
     cur.execute("SELECT COUNT(*) as total FROM cuidadores")
     if cur.fetchone()["total"] == 0:
+        senha_demo = gerar_hash_senha("123456")
         iniciais = [
             (
                 "Mariana Silva",
                 "123.456.789-00",
+                "mariana@cuidabem.com",
+                senha_demo,
+                "000000",
+                1,
                 "(11) 98888-1111",
                 "Diadema",
                 "Centro",
@@ -127,6 +152,10 @@ def init_db():
             (
                 "Carlos Eduardo Santos",
                 "987.654.321-11",
+                "carlos@cuidabem.com",
+                senha_demo,
+                "000000",
+                1,
                 "(11) 97777-2222",
                 "Diadema",
                 "Eldorado",
@@ -146,6 +175,10 @@ def init_db():
             (
                 "Fernanda Oliveira",
                 "456.789.123-22",
+                "fernanda@cuidabem.com",
+                senha_demo,
+                "000000",
+                1,
                 "(11) 96666-3333",
                 "Diadema",
                 "Serraria",
@@ -165,6 +198,10 @@ def init_db():
             (
                 "Roberto Almeida",
                 "321.654.987-33",
+                "roberto@cuidabem.com",
+                senha_demo,
+                "000000",
+                1,
                 "(11) 95555-4444",
                 "São Bernardo do Campo",
                 "Rudge Ramos",
@@ -184,8 +221,8 @@ def init_db():
         ]
         cur.executemany("""
             INSERT INTO cuidadores 
-            (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (nome, cpf, email, senha_hash, codigo_verificacao, email_verificado, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, iniciais)
 
         cur.execute("""
@@ -225,6 +262,7 @@ def init_db():
     conn.commit()
     conn.close()
 
+# --- CMS ---
 def obter_configs():
     conn = get_connection()
     cur = conn.cursor()
@@ -239,6 +277,71 @@ def salvar_config(chave, valor):
     cur.execute("INSERT OR REPLACE INTO site_config (chave, valor) VALUES (?, ?)", (chave, str(valor)))
     conn.commit()
     conn.close()
+
+# --- AUTENTICAÇÃO E CADASTRO DO CUIDADOR ---
+def registrar_conta_cuidador(nome, cpf, email, senha, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None, aceite_biometria=1):
+    conn = get_connection()
+    cur = conn.cursor()
+    email_norm = email.strip().lower()
+    cpf_norm = cpf.strip()
+
+    cur.execute("SELECT id FROM cuidadores WHERE LOWER(email) = ? OR cpf = ?", (email_norm, cpf_norm))
+    if cur.fetchone():
+        conn.close()
+        return False, "Já existe um cadastro com este e-mail ou CPF.", None
+
+    codigo = f"{random.randint(100000, 999999)}"
+    senha_hash = gerar_hash_senha(senha)
+
+    cur.execute("""
+        INSERT INTO cuidadores 
+        (nome, cpf, email, senha_hash, codigo_verificacao, email_verificado, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
+    """, (nome.strip(), cpf_norm, email_norm, senha_hash, codigo, telefone.strip(), cidade.strip(), bairro.strip(), experiencia_anos, especialidades, valor_repasse_plantao, curso_info.strip(), bio.strip(), foto_bytes, doc_bytes, doc_nome, int(aceite_biometria)))
+    conn.commit()
+    conn.close()
+    return True, "Conta criada com sucesso! Verifique seu e-mail para ativar o acesso.", codigo
+
+def confirmar_codigo_email(email, codigo_digitado):
+    conn = get_connection()
+    cur = conn.cursor()
+    email_norm = email.strip().lower()
+    cur.execute("SELECT id, codigo_verificacao FROM cuidadores WHERE LOWER(email) = ?", (email_norm,))
+    row = cur.fetchone()
+    if not row:
+        conn.close()
+        return False, "E-mail não encontrado."
+    if str(row["codigo_verificacao"]).strip() != str(codigo_digitado).strip():
+        conn.close()
+        return False, "Código de verificação incorreto."
+    cur.execute("UPDATE cuidadores SET email_verificado = 1 WHERE id = ?", (row["id"],))
+    conn.commit()
+    conn.close()
+    return True, "E-mail verificado com sucesso! Agora você já pode fazer login."
+
+def autenticar_cuidador(email, senha):
+    conn = get_connection()
+    cur = conn.cursor()
+    email_norm = email.strip().lower()
+    cur.execute("SELECT * FROM cuidadores WHERE LOWER(email) = ?", (email_norm,))
+    row = cur.fetchone()
+    conn.close()
+    if not row:
+        return None, "E-mail ou senha inválidos."
+    dados = dict(row)
+    if not verificar_senha(senha, dados["senha_hash"]):
+        return None, "E-mail ou senha inválidos."
+    if not dados.get("email_verificado"):
+        return None, "EMAIL_NAO_VERIFICADO"
+    return dados, "OK"
+
+def obter_cuidador_por_id(cuidador_id):
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM cuidadores WHERE id = ?", (cuidador_id,))
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
 
 def listar_cuidadores(status=None, cidade=None):
     conn = get_connection()
@@ -273,25 +376,21 @@ def obter_cuidadores_por_ids(ids_str):
     conn.close()
     return rows
 
-def cadastrar_cuidador(nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None, aceite_biometria=1):
+def atualizar_cuidador_admin(cuidador_id, status, valor_repasse, nota, destaque, forcar_email_ok=True):
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("""
-        INSERT INTO cuidadores 
-        (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, aceite_biometria, status, nota, destaque)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0, 0)
-    """, (nome, cpf, telefone, cidade, bairro, experiencia_anos, especialidades, valor_repasse_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, int(aceite_biometria)))
-    conn.commit()
-    conn.close()
-
-def atualizar_cuidador_admin(cuidador_id, status, valor_repasse, nota, destaque):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        UPDATE cuidadores 
-        SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?
-        WHERE id = ?
-    """, (status, valor_repasse, nota, int(destaque), cuidador_id))
+    if forcar_email_ok:
+        cur.execute("""
+            UPDATE cuidadores 
+            SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?, email_verificado = 1
+            WHERE id = ?
+        """, (status, valor_repasse, nota, int(destaque), cuidador_id))
+    else:
+        cur.execute("""
+            UPDATE cuidadores 
+            SET status = ?, valor_repasse_plantao = ?, nota = ?, destaque = ?
+            WHERE id = ?
+        """, (status, valor_repasse, nota, int(destaque), cuidador_id))
     conn.commit()
     conn.close()
 
@@ -302,6 +401,7 @@ def excluir_cuidador(cuidador_id):
     conn.commit()
     conn.close()
 
+# --- SOLICITAÇÕES & ESCALAS ---
 def criar_solicitacao(familia_nome, familia_cpf, familia_telefone, cidade_atendimento, bairro_atendimento, paciente_nome, modalidade, qtd_plantoes, qtd_profissionais, data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente, observacoes_triagem):
     conn = get_connection()
     cur = conn.cursor()
@@ -324,6 +424,15 @@ def listar_solicitacoes():
     conn.close()
     return rows
 
+def listar_solicitacoes_do_cuidador(cuidador_id):
+    todas = listar_solicitacoes()
+    resultado = []
+    for s in todas:
+        ids = [int(x.strip()) for x in s.get("cuidadores_alocados", "").split(",") if x.strip().isdigit()]
+        if cuidador_id in ids and s.get("status_solicitacao") not in ("Concluído", "Cancelado"):
+            resultado.append(s)
+    return resultado
+
 def atualizar_alocacao_solicitacao(solicitacao_id, ids_cuidadores_lista, novo_status):
     conn = get_connection()
     cur = conn.cursor()
@@ -336,6 +445,7 @@ def atualizar_alocacao_solicitacao(solicitacao_id, ids_cuidadores_lista, novo_st
     conn.commit()
     conn.close()
 
+# --- CHECK-IN / CHECK-OUT FACIAL + GPS ---
 def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao):
     conn = get_connection()
     cur = conn.cursor()
@@ -366,6 +476,7 @@ def listar_registros_ponto(solicitacao_id=None):
     conn.close()
     return rows
 
+# --- DIÁRIO ---
 def listar_diario(solicitacao_id):
     conn = get_connection()
     cur = conn.cursor()

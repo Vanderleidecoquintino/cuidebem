@@ -1,4 +1,6 @@
 import os
+import smtplib
+from email.message import EmailMessage
 import pandas as pd
 import streamlit as st
 from datetime import date
@@ -6,13 +8,17 @@ from database import (
     init_db,
     obter_configs,
     salvar_config,
+    registrar_conta_cuidador,
+    confirmar_codigo_email,
+    autenticar_cuidador,
+    obter_cuidador_por_id,
     listar_cuidadores,
     obter_cuidadores_por_ids,
-    cadastrar_cuidador,
     atualizar_cuidador_admin,
     excluir_cuidador,
     criar_solicitacao,
     listar_solicitacoes,
+    listar_solicitacoes_do_cuidador,
     atualizar_alocacao_solicitacao,
     registrar_ponto_facial,
     listar_registros_ponto,
@@ -30,6 +36,37 @@ st.set_page_config(
 
 init_db()
 cfg = obter_configs()
+
+def enviar_email_verificacao(destinatario, nome, codigo):
+    smtp_user = os.environ.get("SMTP_USER", "")
+    smtp_pass = os.environ.get("SMTP_PASSWORD", "")
+    smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
+
+    if not smtp_user or not smtp_pass:
+        return False
+
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = f"CuidaBem - Código de Verificação: {codigo}"
+        msg["From"] = smtp_user
+        msg["To"] = destinatario
+        msg.set_content(f"""Olá, {nome}!
+
+Seu código de verificação para ativar seu cadastro na plataforma CuidaBem é:
+
+{codigo}
+
+Digite este código na tela de confirmação para concluir sua ativação.
+Atenciosamente,
+Equipe CuidaBem""")
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return True
+    except Exception:
+        return False
 
 st.markdown("""
 <style>
@@ -158,12 +195,12 @@ st.markdown(f"""
 aba_inicio, aba_familia, aba_cuidador, aba_backend = st.tabs([
     "🏛️ Institucional & Equipe",
     "👨‍👩‍👧 Área da Família (Orçamento & Diário)",
-    "🤝 Portal do Cuidador (Check-in Facial & Cadastro)",
+    "🤝 Área do Cuidador (Login & Cadastro)",
     "⚙️ Back-end & Gestão (Admin)",
 ])
 
 # ==============================================================================
-# ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS (SEM CONTATO DIRETO)
+# ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS
 # ==============================================================================
 with aba_inicio:
     col_hero_txt, col_hero_img = st.columns([1.25, 1], gap="large")
@@ -253,7 +290,7 @@ with aba_inicio:
                         st.caption(c["curso_info"])
 
 # ==============================================================================
-# ABA 2: ÁREA DA FAMÍLIA (SIMULADOR DE ESCALA + SOLICITAÇÃO + DIÁRIO)
+# ABA 2: ÁREA DA FAMÍLIA
 # ==============================================================================
 with aba_familia:
     st.subheader("Passo 1: Triagem & Simulador de Escala")
@@ -414,150 +451,226 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                         st.markdown(f"- **{pt['tipo_registro']}** em `{pt['data_hora']}` — *{pt.get('cuidador_nome', '')}* | GPS: `{pt.get('localizacao_gps', 'Não informado')}`")
 
 # ==============================================================================
-# ABA 3: PORTAL DO CUIDADOR (CHECK-IN FACIAL + GPS + DIÁRIO + CADASTRO)
+# ABA 3: ÁREA PRIVADA DO CUIDADOR (CADASTRO, VERIFICAÇÃO DE E-MAIL E LOGIN)
 # ==============================================================================
 with aba_cuidador:
-    sub_ponto, sub_cad_cuid = st.tabs([
-        "📸 Check-in / Check-out Facial & Diário (Profissional Escalado)",
-        "📝 Trabalhe Conosco (Pré-Cadastro de Cuidador)",
-    ])
+    if "cuidador_logado_id" not in st.session_state:
+        st.session_state["cuidador_logado_id"] = None
 
-    with sub_ponto:
-        st.subheader("Registro de Presença (Biometria Facial) e Rotina do Plantão")
-        st.info("Para segurança do paciente e da família, o início e o encerramento do plantão exigem **foto ao vivo pela câmera** e confirmação de localização na residência.")
+    # --- SE O CUIDADOR NÃO ESTIVER LOGADO ---
+    if not st.session_state["cuidador_logado_id"]:
+        st.subheader("🤝 Portal do Profissional Cuidador")
+        st.write("Acesse sua área restrita com e-mail e senha verificados, ou faça seu credenciamento para integrar nossa equipe.")
 
-        cuidadores_aprov = listar_cuidadores(status="aprovado")
-        solicitacoes_todas = listar_solicitacoes()
+        tab_login, tab_criar_conta, tab_verificar_email = st.tabs([
+            "🔑 Entrar na Minha Conta",
+            "📝 Criar Conta (Credenciamento)",
+            "✉️ Verificar E-mail (Código)",
+        ])
 
-        if cuidadores_aprov and solicitacoes_todas:
-            c_p1, c_p2 = st.columns(2, gap="large")
+        with tab_login:
+            with st.container(border=True):
+                st.markdown("#### Acesso Individual do Profissional")
+                st.caption("Contas de demonstração pré-aprovadas: `mariana@cuidabem.com` ou `carlos@cuidabem.com` | Senha: `123456`")
+                email_login = st.text_input("E-mail cadastrado:", key="login_email")
+                senha_login = st.text_input("Senha:", type="password", key="login_senha")
 
-            with c_p1:
-                with st.container(border=True):
-                    st.markdown("#### 1. Check-in / Check-out com Câmera ao Vivo")
-                    cuidador_atual = st.selectbox(
-                        "Selecione seu nome:",
-                        options=cuidadores_aprov,
-                        format_func=lambda x: f"{x['nome']} (CPF: {x['cpf']})",
-                        key="cuid_ponto_sel",
-                    )
-                    sol_atual = st.selectbox(
-                        "Contrato / Paciente atendido:",
-                        options=solicitacoes_todas,
-                        format_func=lambda x: f"#{x['id']:04d} — {x['paciente_nome']} ({x['bairro_atendimento']})",
-                        key="sol_ponto_sel",
-                    )
-                    tipo_ponto = st.radio(
-                        "Tipo de registro:",
-                        ["Check-in (Início do Plantão)", "Check-out (Encerramento do Plantão)"],
-                        horizontal=True,
-                    )
-                    gps_info = st.text_input(
-                        "Localização / Endereço de referência (GPS):",
-                        placeholder="Ex: Rua das Flores, 120 - Centro, Diadema (ou coordenadas GPS)",
-                    )
-                    obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Paciente calmo, plantão assumido no horário.")
+                if st.button("Entrar no Portal do Cuidador", type="primary", use_container_width=True):
+                    user_obj, msg_login = autenticar_cuidador(email_login, senha_login)
+                    if user_obj:
+                        st.session_state["cuidador_logado_id"] = user_obj["id"]
+                        st.rerun()
+                    elif msg_login == "EMAIL_NAO_VERIFICADO":
+                        st.warning("⚠️ Seu e-mail ainda não foi verificado! Clique na aba **✉️ Verificar E-mail (Código)** acima para ativar sua conta.")
+                    else:
+                        st.error(msg_login)
 
-                    selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
+        with tab_criar_conta:
+            st.markdown("#### Pré-Cadastro e Credenciamento Profissional")
+            st.write("Preencha seus dados reais, crie sua senha de acesso e envie sua documentação para análise da coordenação.")
 
-                    if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", use_container_width=True):
-                        if not selfie_foto:
-                            st.error("É obrigatório capturar a selfie ao vivo pela câmera para validar o check-in/check-out.")
-                        else:
-                            registrar_ponto_facial(
-                                solicitacao_id=sol_atual["id"],
-                                cuidador_id=cuidador_atual["id"],
-                                tipo_registro=tipo_ponto,
-                                localizacao_gps=gps_info or f"{sol_atual['bairro_atendimento']} - {sol_atual['cidade_atendimento']}",
-                                selfie_bytes=selfie_foto.getvalue(),
-                                observacao=obs_ponto or "Registro confirmado dentro do horário.",
-                            )
-                            st.success(f"{tipo_ponto} registrado com biometria facial e enviado para auditoria da coordenação!")
+            with st.form("form_nova_conta_cuidador", clear_on_submit=False):
+                nome = st.text_input("Nome completo *")
+                c_doc1, c_doc2 = st.columns(2)
+                with c_doc1:
+                    cpf = st.text_input("CPF *", placeholder="000.000.000-00")
+                    email_cad = st.text_input("E-mail pessoal (será seu login) *", placeholder="seuemail@exemplo.com")
+                with c_doc2:
+                    telefone = st.text_input("WhatsApp *", placeholder="(11) 99999-9999")
+                    senha_cad = st.text_input("Crie uma senha de acesso (mín. 6 caracteres) *", type="password")
 
-            with c_p2:
-                with st.container(border=True):
-                    st.markdown("#### 2. Atualizar Diário de Cuidados da Família")
-                    evento = st.selectbox(
-                        "Atividade realizada:",
-                        [
-                            "Alimentação",
-                            "Hidratação (Água/Suco)",
-                            "Banho e Higiene",
-                            "Medicação Oral Prescrita",
-                            "Troca / Conforto",
-                            "Sinais / Observação Geral",
-                        ],
-                    )
-                    obs_diario = st.text_area("Detalhes para a família:", placeholder="Ex: Almoçou bem, tomou medicação das 12h conforme prescrição.")
-                    if st.button("📋 Publicar no Diário do Paciente", type="primary", use_container_width=True):
-                        registrar_evento_diario(
-                            solicitacao_id=sol_atual["id"],
-                            cuidador_id=cuidador_atual["id"],
-                            paciente_nome=sol_atual["paciente_nome"],
-                            evento=evento,
-                            observacao=obs_diario or "Realizado conforme rotina.",
+                senha_conf = st.text_input("Confirme sua senha *", type="password")
+
+                c_loc1, c_loc2 = st.columns(2)
+                with c_loc1:
+                    cidade = st.text_input("Cidade onde reside *", value="Diadema")
+                with c_loc2:
+                    bairro = st.text_input("Bairro *")
+
+                experiencia = st.number_input("Anos de experiência comprovada *", min_value=0, max_value=40, value=2)
+                especialidades = st.multiselect(
+                    "Áreas de atuação *",
+                    ["Idosos", "Alzheimer / Demência", "Mobilidade Reduzida", "Acompanhamento Hospitalar", "PcD", "Infantil"],
+                    default=["Idosos"],
+                )
+                valor_rep = st.number_input("Expectativa de repasse por plantão 12h (R$) *", min_value=80.0, max_value=500.0, value=float(cfg.get("valor_base_plantao_12h", 170)), step=5.0)
+                curso = st.text_input("Formação e carga horária *", placeholder="Ex: Curso de Cuidador de Idosos - 160h")
+                bio = st.text_area("Apresentação profissional *", placeholder="Descreva sua experiência com pacientes e disponibilidade de escala (12x36 dia/noite)...")
+
+                st.markdown("**Documentação e Foto Oficial para Biometria:**")
+                foto_upload = st.file_uploader("Foto de rosto nítida (servirá de base para seu check-in facial) *", type=["jpg", "jpeg", "png"])
+                doc_upload = st.file_uploader("Certificado de curso / RG / Antecedentes (PDF, JPG ou PNG)", type=["pdf", "jpg", "jpeg", "png"])
+
+                aceite_bio = st.checkbox("Declaro que as informações são verdadeiras e concordo com o uso de selfie ao vivo + localização GPS no início e fim dos plantões para segurança dos pacientes (LGPD).")
+
+                if st.form_submit_button("Criar Minha Conta e Enviar Documentos", type="primary", use_container_width=True):
+                    if not nome or not cpf or not email_cad or not senha_cad or not bairro or not curso or not bio:
+                        st.error("Preencha todos os campos obrigatórios marcados com *.")
+                    elif len(senha_cad) < 6:
+                        st.error("A senha deve ter pelo menos 6 caracteres.")
+                    elif senha_cad != senha_conf:
+                        st.error("A confirmação de senha não confere.")
+                    elif not aceite_bio:
+                        st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
+                    else:
+                        foto_bytes = foto_upload.read() if foto_upload else None
+                        doc_bytes = doc_upload.read() if doc_upload else None
+                        doc_nome = doc_upload.name if doc_upload else "Não anexado"
+
+                        ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
+                            nome=nome,
+                            cpf=cpf,
+                            email=email_cad,
+                            senha=senha_cad,
+                            telefone=telefone,
+                            cidade=cidade,
+                            bairro=bairro,
+                            experiencia_anos=int(experiencia),
+                            especialidades=", ".join(especialidades),
+                            valor_repasse_plantao=float(valor_rep),
+                            curso_info=curso,
+                            bio=bio,
+                            foto_bytes=foto_bytes,
+                            doc_bytes=doc_bytes,
+                            doc_nome=doc_nome,
+                            aceite_biometria=1,
                         )
-                        st.success("Atividade registrada no diário da família!")
+                        if not ok:
+                            st.error(msg_cad)
+                        else:
+                            enviado_smtp = enviar_email_verificacao(email_cad, nome, codigo_gerado)
+                            st.session_state["email_pendente_verif"] = email_cad.strip().lower()
+                            if enviado_smtp:
+                                st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
+                            else:
+                                st.success(f"{msg_cad} Como o servidor de e-mail SMTP ainda não foi configurado nos Secrets, use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
 
-    with sub_cad_cuid:
-        st.subheader("Credenciamento na Base de Cuidadores CuidaBem")
-        st.write("Cadastre seu perfil e documentos. Após aprovação da nossa equipe técnica, você ficará disponível para ser escalado nos plantões da agência.")
+        with tab_verificar_email:
+            with st.container(border=True):
+                st.markdown("#### Ativação de Conta por Código de E-mail")
+                email_default = st.session_state.get("email_pendente_verif", "")
+                email_v = st.text_input("E-mail cadastrado:", value=email_default, key="verif_email_input")
+                cod_v = st.text_input("Código de 6 dígitos recebido:", max_chars=6, key="verif_cod_input")
+                if st.button("Confirmar Código e Ativar E-mail", type="primary", use_container_width=True):
+                    ok_v, msg_v = confirmar_codigo_email(email_v, cod_v)
+                    if ok_v:
+                        st.success(msg_v)
+                    else:
+                        st.error(msg_v)
 
-        with st.form("form_cadastro_cuidador", clear_on_submit=True):
-            nome = st.text_input("Nome completo *")
-            c_doc1, c_doc2 = st.columns(2)
-            with c_doc1:
-                cpf = st.text_input("CPF *", placeholder="000.000.000-00")
-            with c_doc2:
-                telefone = st.text_input("WhatsApp *", placeholder="(11) 99999-9999")
+    # --- SE O CUIDADOR ESTIVER LOGADO (SESSÃO PRIVADA E ISOLADA) ---
+    else:
+        cuidador_logado = obter_cuidador_por_id(st.session_state["cuidador_logado_id"])
+        if not cuidador_logado:
+            st.session_state["cuidador_logado_id"] = None
+            st.rerun()
 
-            c_loc1, c_loc2 = st.columns(2)
-            with c_loc1:
-                cidade = st.text_input("Cidade *", value="Diadema")
-            with c_loc2:
-                bairro = st.text_input("Bairro *")
+        top_c1, top_c2 = st.columns([4, 1])
+        with top_c1:
+            st.success(f"👤 Bem-vindo(a), **{cuidador_logado['nome']}** (`{cuidador_logado['email']}`)")
+        with top_c2:
+            if st.button("Sair da Conta", use_container_width=True):
+                st.session_state["cuidador_logado_id"] = None
+                st.rerun()
 
-            experiencia = st.number_input("Anos de experiência comprovada *", min_value=0, max_value=40, value=2)
-            especialidades = st.multiselect(
-                "Áreas de atuação *",
-                ["Idosos", "Alzheimer / Demência", "Mobilidade Reduzida", "Acompanhamento Hospitalar", "PcD", "Infantil"],
-                default=["Idosos"],
-            )
-            valor_rep = st.number_input("Expectativa de repasse por plantão 12h (R$) *", min_value=80.0, max_value=500.0, value=float(cfg.get("valor_base_plantao_12h", 170)), step=5.0)
-            curso = st.text_input("Formação e carga horária *", placeholder="Ex: Curso de Cuidador de Idosos - 160h")
-            bio = st.text_area("Apresentação profissional *", placeholder="Descreva sua experiência com pacientes e disponibilidade de escala (12x36 dia/noite)...")
+        # Trava de aprovação da curadoria técnica
+        if cuidador_logado["status"] == "pendente":
+            st.warning("""⏳ **Seu cadastro está em análise pela nossa Curadoria Técnica.**
 
-            st.markdown("**Documentação e Foto Oficial para Biometria:**")
-            foto_upload = st.file_uploader("Foto de rosto nítida (servirá de base para seu check-in facial) *", type=["jpg", "jpeg", "png"])
-            doc_upload = st.file_uploader("Certificado de curso / RG / Antecedentes (PDF, JPG ou PNG)", type=["pdf", "jpg", "jpeg", "png"])
+Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus certificados e documentação no Back-end, os seus plantões escalados aparecerão automaticamente aqui.""")
+        elif cuidador_logado["status"] == "recusado":
+            st.error("❌ Seu credenciamento não foi aprovado pela curadoria técnica no momento. Entre em contato com o suporte da CuidaBem caso precise reenviar algum documento.")
+        else:
+            # Profissional APROVADO — vê apenas os contratos onde foi escalado
+            meus_contratos = listar_solicitacoes_do_cuidador(cuidador_logado["id"])
 
-            aceite_bio = st.checkbox("Concordo com a verificação documental e o uso de selfie ao vivo + localização GPS no início e fim dos plantões para segurança dos pacientes (LGPD).")
+            if not meus_contratos:
+                st.info("""📋 **Você está ativo(a) e aprovado(a) na base CuidaBem!**
 
-            if st.form_submit_button("Enviar Credenciamento para Curadoria", type="primary", use_container_width=True):
-                if not nome or not cpf or not bairro or not curso or not bio or not aceite_bio:
-                    st.error("Preencha todos os campos obrigatórios (*) e aceite o termo de verificação facial/LGPD.")
-                else:
-                    foto_bytes = foto_upload.read() if foto_upload else None
-                    doc_bytes = doc_upload.read() if doc_upload else None
-                    doc_nome = doc_upload.name if doc_upload else "Não anexado"
+No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
+            else:
+                st.subheader("📸 Check-in / Check-out Facial & Diário dos Meus Plantões")
+                c_p1, c_p2 = st.columns(2, gap="large")
 
-                    cadastrar_cuidador(
-                        nome=nome,
-                        cpf=cpf,
-                        telefone=telefone,
-                        cidade=cidade,
-                        bairro=bairro,
-                        experiencia_anos=int(experiencia),
-                        especialidades=", ".join(especialidades),
-                        valor_repasse_plantao=float(valor_rep),
-                        curso_info=curso,
-                        bio=bio,
-                        foto_bytes=foto_bytes,
-                        doc_bytes=doc_bytes,
-                        doc_nome=doc_nome,
-                        aceite_biometria=1,
-                    )
-                    st.success("Cadastro enviado! Nossa coordenação técnica avaliará seus documentos.")
+                with c_p1:
+                    with st.container(border=True):
+                        st.markdown("#### 1. Registro de Presença (Biometria Facial + GPS)")
+                        sol_atual = st.selectbox(
+                            "Selecione seu atendimento escalado:",
+                            options=meus_contratos,
+                            format_func=lambda x: f"Contrato #{x['id']:04d} — Paciente: {x['paciente_nome']} ({x['bairro_atendimento']})",
+                            key="sol_ponto_priv",
+                        )
+                        tipo_ponto = st.radio(
+                            "Tipo de registro:",
+                            ["Check-in (Início do Plantão)", "Check-out (Encerramento do Plantão)"],
+                            horizontal=True,
+                        )
+                        gps_info = st.text_input(
+                            "Localização / Endereço de referência (GPS):",
+                            placeholder="Ex: Rua das Flores, 120 - Centro, Diadema",
+                        )
+                        obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
+                        selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
+
+                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", use_container_width=True):
+                            if not selfie_foto:
+                                st.error("É obrigatório capturar a selfie ao vivo pela câmera para validar o check-in/check-out.")
+                            else:
+                                registrar_ponto_facial(
+                                    solicitacao_id=sol_atual["id"],
+                                    cuidador_id=cuidador_logado["id"],
+                                    tipo_registro=tipo_ponto,
+                                    localizacao_gps=gps_info or f"{sol_atual['bairro_atendimento']} - {sol_atual['cidade_atendimento']}",
+                                    selfie_bytes=selfie_foto.getvalue(),
+                                    observacao=obs_ponto or "Registro confirmado dentro do horário.",
+                                )
+                                st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+
+                with c_p2:
+                    with st.container(border=True):
+                        st.markdown("#### 2. Atualizar Diário de Cuidados da Família")
+                        evento = st.selectbox(
+                            "Atividade realizada:",
+                            [
+                                "Alimentação",
+                                "Hidratação (Água/Suco)",
+                                "Banho e Higiene",
+                                "Medicação Oral Prescrita",
+                                "Troca / Conforto",
+                                "Sinais / Observação Geral",
+                            ],
+                        )
+                        obs_diario = st.text_area("Detalhes para a família:", placeholder="Ex: Almoçou bem, tomou medicação das 12h conforme prescrição.")
+                        if st.button("📋 Publicar no Diário do Paciente", type="primary", use_container_width=True):
+                            registrar_evento_diario(
+                                solicitacao_id=sol_atual["id"],
+                                cuidador_id=cuidador_logado["id"],
+                                paciente_nome=sol_atual["paciente_nome"],
+                                evento=evento,
+                                observacao=obs_diario or "Realizado conforme rotina.",
+                            )
+                            st.success("Atividade registrada no diário da família!")
 
 # ==============================================================================
 # ABA 4: BACK-END & GESTÃO DA AGÊNCIA (ADMIN)
@@ -660,7 +773,7 @@ with aba_backend:
 
             pontos_lista = listar_registros_ponto()
             if not pontos_lista:
-                st.info("Nenhum registro de check-in/check-out facial realizado ainda. Teste na aba 'Portal do Cuidador'.")
+                st.info("Nenhum registro de check-in/check-out facial realizado ainda.")
             else:
                 for pt in pontos_lista:
                     with st.container(border=True):
@@ -697,8 +810,9 @@ with aba_backend:
                         else:
                             st.info("Sem foto")
                     with c_dados:
-                        st.markdown(f"#### {p['nome']} (`{p['status'].upper()}`)")
-                        st.write(f"**CPF:** {p['cpf']} | **WhatsApp:** {p.get('telefone', '-')}")
+                        verif_txt = "✅ E-mail Verificado" if p.get("email_verificado") else "⚠️ E-mail Pendente"
+                        st.markdown(f"#### {p['nome']} (`{p['status'].upper()}`) — {verif_txt}")
+                        st.write(f"**E-mail:** {p.get('email', '-')} | **CPF:** {p['cpf']} | **WhatsApp:** {p.get('telefone', '-')}")
                         st.write(f"**Local:** {p['cidade']} - {p['bairro']} | **Exp:** {p['experiencia_anos']} anos")
                         st.write(f"**Formação:** {p['curso_info']}")
                         st.caption(p["bio"])
@@ -723,7 +837,7 @@ with aba_backend:
                         b_save, b_del = st.columns(2)
                         with b_save:
                             if st.button("Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
-                                atualizar_cuidador_admin(p["id"], novo_st, novo_val, nova_nota, novo_dest)
+                                atualizar_cuidador_admin(p["id"], novo_st, novo_val, nova_nota, novo_dest, forcar_email_ok=True)
                                 st.rerun()
                         with b_del:
                             if st.button("Excluir", key=f"dl_{p['id']}", use_container_width=True):
