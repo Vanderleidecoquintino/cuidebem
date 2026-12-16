@@ -1,0 +1,192 @@
+import sqlite3
+from datetime import datetime
+
+DB_NAME = "cuidabem.db"
+
+def get_connection():
+    conn = sqlite3.connect(DB_NAME, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    conn = get_connection()
+    cur = conn.cursor()
+
+    # Tabela de Cuidadores
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS cuidadores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nome TEXT NOT NULL,
+            cpf TEXT NOT NULL,
+            cidade TEXT NOT NULL,
+            bairro TEXT NOT NULL,
+            experiencia_anos INTEGER NOT NULL,
+            especialidades TEXT NOT NULL,
+            valor_plantao REAL NOT NULL,
+            curso_info TEXT NOT NULL,
+            bio TEXT NOT NULL,
+            foto_bytes BLOB,
+            doc_bytes BLOB,
+            doc_nome TEXT,
+            status TEXT DEFAULT 'pendente',
+            nota REAL DEFAULT 5.0
+        )
+    """)
+
+    # Tabela de Solicitações / Plantões Contratados
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS plantoes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cuidador_id INTEGER NOT NULL,
+            familia_nome TEXT NOT NULL,
+            familia_cpf TEXT NOT NULL,
+            paciente_nome TEXT NOT NULL,
+            turno TEXT NOT NULL,
+            data_inicio TEXT NOT NULL,
+            valor_total REAL NOT NULL,
+            observacoes_triagem TEXT,
+            criado_em TEXT NOT NULL
+        )
+    """)
+
+    # Tabela de Registros do Diário de Plantão
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS diario_plantao (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cuidador_id INTEGER NOT NULL,
+            paciente_nome TEXT NOT NULL,
+            evento TEXT NOT NULL,
+            observacao TEXT,
+            horario TEXT NOT NULL
+        )
+    """)
+
+    # Insere dados iniciais se o banco estiver vazio
+    cur.execute("SELECT COUNT(*) as total FROM cuidadores")
+    if cur.fetchone()["total"] == 0:
+        iniciais = [
+            (
+                "Mariana Silva",
+                "123.456.789-00",
+                "Diadema",
+                "Centro",
+                6,
+                "Idosos, Alzheimer, Mobilidade Reduzida",
+                180.00,
+                "Curso de Cuidador de Idosos (160h) + Primeiros Socorros",
+                "Cuidadora paciente e atenciosa, com experiência em rotina diária, higiene, alimentação e estímulo cognitivo.",
+                None,
+                None,
+                "certificado_mariana.pdf",
+                "aprovado",
+                4.9,
+            ),
+            (
+                "Carlos Eduardo Santos",
+                "987.654.321-11",
+                "Diadema",
+                "Eldorado",
+                4,
+                "Idosos, Acompanhamento Hospitalar, PcD",
+                165.00,
+                "Formação de Cuidador (120h) + Mobilidade Segura",
+                "Foco em transferências seguras, prevenção de quedas e acompanhamento em consultas e internações.",
+                None,
+                None,
+                "certificado_carlos.pdf",
+                "aprovado",
+                4.8,
+            ),
+        ]
+        cur.executemany("""
+            INSERT INTO cuidadores 
+            (nome, cpf, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, status, nota)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, iniciais)
+
+        eventos_iniciais = [
+            (1, "Dona Helena", "Check-in no Plantão", "Chegada pontual e conferência da rotina.", "07:00"),
+            (1, "Dona Helena", "Alimentação", "Café da manhã completo (boa aceitação).", "08:15"),
+            (1, "Dona Helena", "Medicação Oral Prescrita", "Administrada conforme receita da família.", "09:00"),
+        ]
+        cur.executemany("""
+            INSERT INTO diario_plantao (cuidador_id, paciente_nome, evento, observacao, horario)
+            VALUES (?, ?, ?, ?, ?)
+        """, eventos_iniciais)
+
+    conn.commit()
+    conn.close()
+
+def listar_cuidadores(status=None, cidade=None):
+    conn = get_connection()
+    cur = conn.cursor()
+    query = "SELECT * FROM cuidadores WHERE 1=1"
+    params = []
+
+    if status:
+        query += " AND status = ?"
+        params.append(status)
+    if cidade:
+        query += " AND LOWER(cidade) LIKE ?"
+        params.append(f"%{cidade.strip().lower()}%")
+
+    query += " ORDER BY id DESC"
+    cur.execute(query, params)
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+def cadastrar_cuidador(nome, cpf, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes=None, doc_bytes=None, doc_nome=None):
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO cuidadores 
+        (nome, cpf, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome, status, nota)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', 5.0)
+    """, (nome, cpf, cidade, bairro, experiencia_anos, especialidades, valor_plantao, curso_info, bio, foto_bytes, doc_bytes, doc_nome))
+    conn.commit()
+    conn.close()
+
+def atualizar_status_cuidador(cuidador_id, novo_status):
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("UPDATE cuidadores SET status = ? WHERE id = ?", (novo_status, cuidador_id))
+    conn.commit()
+    conn.close()
+
+def registrar_plantao(cuidador_id, familia_nome, familia_cpf, paciente_nome, turno, data_inicio, valor_total, observacoes_triagem):
+    conn = get_connection()
+    cur = conn.cursor()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    cur.execute("""
+        INSERT INTO plantoes
+        (cuidador_id, familia_nome, familia_cpf, paciente_nome, turno, data_inicio, valor_total, observacoes_triagem, criado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (cuidador_id, familia_nome, familia_cpf, paciente_nome, turno, data_inicio, valor_total, observacoes_triagem, agora))
+    plantao_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return plantao_id
+
+def listar_diario(cuidador_id):
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT * FROM diario_plantao 
+        WHERE cuidador_id = ? 
+        ORDER BY id DESC
+    """, (cuidador_id,))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+def registrar_evento_diario(cuidador_id, paciente_nome, evento, observacao):
+    conn = get_connection()
+    cur = conn.cursor()
+    agora = datetime.now().strftime("%H:%M")
+    cur.execute("""
+        INSERT INTO diario_plantao (cuidador_id, paciente_nome, evento, observacao, horario)
+        VALUES (?, ?, ?, ?, ?)
+    """, (cuidador_id, paciente_nome, evento, observacao, agora))
+    conn.commit()
+    conn.close()
