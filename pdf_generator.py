@@ -28,48 +28,29 @@ def gerar_contrato_pdf(plantao_id, familia_nome, familia_cpf, paciente_nome, cui
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("1. IDENTIFICAÇÃO DAS PARTES"), ln=True)
     pdf.set_font("Helvetica", "", 10)
-    pdf.multi_cell(0, 6, _limpar_texto(
-        f"CONTRATANTE (Família): {familia_nome} | CPF: {familia_cpf}
-"
-        f"PESSOA ASSISTIDA (Paciente): {paciente_nome}
-"
-        f"PROFISSIONAL CUIDADOR(A): {cuidador['nome']} | CPF: {cuidador['cpf']}
-"
-        f"FORMAÇÃO VALIDADA: {cuidador['curso_info']} ({cuidador['cidade']} - {cuidador['bairro']})"
-    ))
+    pdf.multi_cell(0, 6, _limpar_texto(f"""CONTRATANTE (Família): {familia_nome} | CPF: {familia_cpf}
+PESSOA ASSISTIDA (Paciente): {paciente_nome}
+PROFISSIONAL CUIDADOR(A): {cuidador['nome']} | CPF: {cuidador['cpf']}
+FORMAÇÃO VALIDADA: {cuidador['curso_info']} ({cuidador['cidade']} - {cuidador['bairro']})"""))
     pdf.ln(4)
 
     # Bloco 2: Detalhes do Plantão
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("2. DETALHES DO PLANTÃO CONTRATADO"), ln=True)
     pdf.set_font("Helvetica", "", 10)
-    pdf.multi_cell(0, 6, _limpar_texto(
-        f"Data de Início: {data_inicio}
-"
-        f"Modalidade / Turno: {turno}
-"
-        f"Valor Acordado do Plantão: R$ {valor_total:.2f}
-"
-        f"Necessidades informadas na triagem: {observacoes or 'Acompanhamento geral de rotina diária.'}"
-    ))
+    pdf.multi_cell(0, 6, _limpar_texto(f"""Data de Início: {data_inicio}
+Modalidade / Turno: {turno}
+Valor Acordado do Plantão: R$ {valor_total:.2f}
+Necessidades informadas na triagem: {observacoes or 'Acompanhamento geral de rotina diária.'}"""))
     pdf.ln(4)
 
     # Bloco 3: Escopo Legal
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, _limpar_texto("3. ESCOPO DE ATUAÇÃO E SEGURANÇA CLÍNICA (CBO 5162-10)"), ln=True)
     pdf.set_font("Helvetica", "", 9.5)
-    pdf.multi_cell(0, 5.5, _limpar_texto(
-        "3.1. O presente atendimento refere-se exclusivamente às atividades de cuidador (CBO 5162-10): "
-        "companhia, auxílio na alimentação, hidratação, higiene pessoal, mobilidade, conforto e administração "
-        "de medicamentos exclusivamente por via oral previamente prescritos por médico.
-"
-        "3.2. Em conformidade com a Lei nº 7.498/1986, é expressamente vedada ao cuidador a realização de "
-        "procedimentos privativos da Enfermagem, tais como curativos complexos, manuseio de sondas, aspiração "
-        "invasiva ou aplicação de medicações injetáveis/intravenosas.
-"
-        "3.3. A plataforma CuidaBem atua como intermediadora digital e curadora documental, sem vínculo "
-        "empregatício entre a plataforma e o profissional autônomo."
-    ))
+    pdf.multi_cell(0, 5.5, _limpar_texto("""3.1. O presente atendimento refere-se exclusivamente às atividades de cuidador (CBO 5162-10): companhia, auxílio na alimentação, hidratação, higiene pessoal, mobilidade, conforto e administração de medicamentos exclusivamente por via oral previamente prescritos por médico.
+3.2. Em conformidade com a Lei nº 7.498/1986, é expressamente vedada ao cuidador a realização de procedimentos privativos da Enfermagem, tais como curativos complexos, manuseio de sondas, aspiração invasiva ou aplicação de medicações injetáveis/intravenosas.
+3.3. A plataforma CuidaBem atua como intermediadora digital e curadora documental, sem vínculo empregatício entre a plataforma e o profissional autônomo."""))
     pdf.ln(14)
 
     # Assinaturas
@@ -82,3 +63,4 @@ def gerar_contrato_pdf(plantao_id, familia_nome, familia_cpf, paciente_nome, cui
     pdf.cell(90, 6, _limpar_texto(f"Cuidador(a): {cuidador['nome']}"), ln=True, align="C")
 
     return bytes(pdf.output())
+
