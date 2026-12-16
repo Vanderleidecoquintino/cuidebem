@@ -39,8 +39,8 @@ st.set_page_config(
 init_db()
 cfg = obter_configs()
 
-def processar_imagem_upload(uploaded_file):
-    """Converte JPG/PNG/WebP de celular, corrige rotação EXIF e otimiza para JPEG leve."""
+def processar_imagem_upload(uploaded_file, max_dim=700):
+    """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
     if not uploaded_file:
         return None
     try:
@@ -49,12 +49,26 @@ def processar_imagem_upload(uploaded_file):
         img = ImageOps.exif_transpose(img)
         if img.mode in ("RGBA", "P", "LA"):
             img = img.convert("RGB")
-        img.thumbnail((600, 600))
+        img.thumbnail((max_dim, max_dim))
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=85)
         return buf.getvalue()
     except Exception:
-        return uploaded_file.getvalue()
+        return None
+
+def processar_documento_upload(uploaded_file):
+    """Aceita PDF ou foto da galeria; se for imagem, comprime para JPEG leve; se for PDF, mantém original."""
+    if not uploaded_file:
+        return None
+    nome_orig = uploaded_file.name or "documento"
+    raw_bytes = uploaded_file.getvalue()
+    if nome_orig.lower().endswith(".pdf"):
+        return (raw_bytes, nome_orig)
+    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1200)
+    if img_otimizada:
+        base_nome = os.path.splitext(nome_orig)[0]
+        return (img_otimizada, f"{base_nome}.jpg")
+    return (raw_bytes, nome_orig)
 
 def enviar_email_verificacao(destinatario, nome, codigo):
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -222,40 +236,38 @@ aba_inicio, aba_familia, aba_cuidador, aba_backend = st.tabs([
 # ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS
 # ==============================================================================
 with aba_inicio:
-    col_hero_txt, col_hero_img = st.columns([1.25, 1], gap="large")
-
-    with col_hero_txt:
-        st.markdown(f"""
-        <div class="hero-box">
-            <div class="hero-badge">GESTÃO COMPLETA E CURADORIA TÉCNICA</div>
-            <h1 class="hero-title">{cfg['slogan']}</h1>
-            <p class="hero-subtitle">{cfg['subtitulo']}</p>
-            <div class="trust-pills">
-                <span class="trust-pill">✔ Escalas 12h, 24h e Mensal 30 Dias</span>
-                <span class="trust-pill">✔ Check-in Facial + GPS</span>
-                <span class="trust-pill">✔ Reposição Garantida</span>
-                <span class="trust-pill">✔ Diário de Plantão ao Vivo</span>
+    # 1. FOTO / BANNER DA CAPA NO TOPO (LARGURA TOTAL)
+    capa_path = os.path.join("assets", "capa.jpg")
+    if os.path.exists(capa_path):
+        st.image(capa_path, use_container_width=True)
+    else:
+        st.markdown("""
+        <div style="background: linear-gradient(135deg, #1B4965 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 32px 24px; text-align: center; margin-bottom: 16px;">
+            <div style="font-size: 2.6rem; margin-bottom: 8px;">🤝🩺💙</div>
+            <h3 style="margin: 0 0 8px 0; color: #FFFFFF;">Cuidado Humanizado e Gerenciado</h3>
+            <p style="font-size: 0.92rem; color: #E2E8F0; margin-bottom: 12px;">
+                A CuidaBem seleciona, escala e acompanha os profissionais para que sua família tenha tranquilidade total.
+            </p>
+            <div style="background: rgba(255,255,255,0.14); padding: 6px 12px; border-radius: 8px; font-size: 0.8rem; display: inline-block;">
+                Salve sua foto de capa em <strong>assets/capa.jpg</strong> no GitHub para exibi-la aqui no topo.
             </div>
         </div>
         """, unsafe_allow_html=True)
 
-    with col_hero_img:
-        capa_path = os.path.join("assets", "capa.jpg")
-        if os.path.exists(capa_path):
-            st.image(capa_path, use_container_width=True)
-        else:
-            st.markdown("""
-            <div style="background: linear-gradient(135deg, #1B4965 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 36px 24px; text-align: center; height: 100%;">
-                <div style="font-size: 2.6rem; margin-bottom: 10px;">🤝🩺💙</div>
-                <h3 style="margin: 0 0 10px 0; color: #FFFFFF;">Cuidado Humanizado e Gerenciado</h3>
-                <p style="font-size: 0.92rem; color: #E2E8F0; margin-bottom: 14px;">
-                    A CuidaBem seleciona, escala e acompanha os profissionais para que sua família tenha tranquilidade total.
-                </p>
-                <div style="background: rgba(255,255,255,0.14); padding: 8px 12px; border-radius: 8px; font-size: 0.8rem;">
-                    Salve sua capa em <strong>assets/capa.jpg</strong> no GitHub para exibi-la aqui.
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+    # 2. BLOCO INSTITUCIONAL E RESTANTE LOGO ABAIXO
+    st.markdown(f"""
+    <div class="hero-box">
+        <div class="hero-badge">GESTÃO COMPLETA E CURADORIA TÉCNICA</div>
+        <h1 class="hero-title">{cfg['slogan']}</h1>
+        <p class="hero-subtitle">{cfg['subtitulo']}</p>
+        <div class="trust-pills">
+            <span class="trust-pill">✔ Escalas 12h, 24h e Mensal 30 Dias</span>
+            <span class="trust-pill">✔ Check-in Facial + GPS</span>
+            <span class="trust-pill">✔ Reposição Garantida</span>
+            <span class="trust-pill">✔ Diário de Plantão ao Vivo</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
     st.info("📌 **Acesso Rápido:** Famílias solicitam orçamento e escala na aba **👨‍👩‍👧 Área da Família** | Profissionais criam conta ou fazem check-in facial na aba **🤝 Área do Cuidador**.")
 
@@ -472,7 +484,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                         st.markdown(f"- **{pt['tipo_registro']}** em `{pt['data_hora']}` — *{pt.get('cuidador_nome', '')}* | GPS: `{pt.get('localizacao_gps', 'Não informado')}`")
 
 # ==============================================================================
-# ABA 3: ÁREA PRIVADA DO CUIDADOR (CADASTRO, VERIFICAÇÃO DE E-MAIL E LOGIN)
+# ABA 3: ÁREA PRIVADA DO CUIDADOR (CADASTRO COM DOCUMENTOS SEPARADOS, VERIFICAÇÃO E LOGIN)
 # ==============================================================================
 with aba_cuidador:
     if "cuidador_logado_id" not in st.session_state:
@@ -480,7 +492,7 @@ with aba_cuidador:
 
     if not st.session_state["cuidador_logado_id"]:
         st.subheader("🤝 Portal do Profissional Cuidador")
-        st.write("Acesse sua área restrita com e-mail e senha verificados, ou faça seu credenciamento para integrar nossa equipe.")
+        st.write("Acesse sua área restrita com e-mail e senha verificados, ou faça seu credenciamento enviando seus documentos separados.")
 
         tab_login, tab_criar_conta, tab_verificar_email = st.tabs([
             "🔑 Entrar na Minha Conta",
@@ -507,7 +519,7 @@ with aba_cuidador:
 
         with tab_criar_conta:
             st.markdown("#### Pré-Cadastro e Credenciamento Profissional")
-            st.write("Preencha seus dados reais, crie sua senha de acesso e envie sua documentação para análise da coordenação.")
+            st.write("Preencha seus dados reais, crie sua senha e anexe cada documento no seu respectivo campo (aceita foto da galeria ou PDF):")
 
             with st.form("form_nova_conta_cuidador", clear_on_submit=False):
                 nome = st.text_input("Nome completo *")
@@ -537,9 +549,19 @@ with aba_cuidador:
                 curso = st.text_input("Formação e carga horária *", placeholder="Ex: Curso de Cuidador de Idosos - 160h")
                 bio = st.text_area("Apresentação profissional *", placeholder="Descreva sua experiência com pacientes e disponibilidade de escala (12x36 dia/noite)...")
 
-                st.markdown("**Documentação e Foto Oficial para Biometria:**")
-                foto_upload = st.file_uploader("Foto de rosto nítida (JPG, PNG ou WebP da galeria) *", type=["jpg", "jpeg", "png", "webp"])
-                doc_upload = st.file_uploader("Certificado de curso / RG / Antecedentes (PDF, JPG, PNG ou WebP)", type=["pdf", "jpg", "jpeg", "png", "webp"])
+                st.divider()
+                st.markdown("#### 📎 Anexos Individuais (Foto da Galeria ou PDF)")
+                st.caption("Envie cada item separadamente. Aguarde o nome do arquivo aparecer abaixo do botão antes de enviar o formulário.")
+
+                foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", key="cad_foto_rosto")
+
+                up_c1, up_c2 = st.columns(2)
+                with up_c1:
+                    rg_upload = st.file_uploader("2. Documento de Identidade (RG / CNH com CPF)", key="cad_doc_rg")
+                    antecedentes_upload = st.file_uploader("4. Certidão de Antecedentes Criminais", key="cad_doc_ant")
+                with up_c2:
+                    endereco_upload = st.file_uploader("3. Comprovante de Endereço", key="cad_doc_end")
+                    certificado_upload = st.file_uploader("5. Certificado de Curso de Cuidador", key="cad_doc_cert")
 
                 aceite_bio = st.checkbox("Declaro que as informações são verdadeiras e concordo com o uso de selfie ao vivo + localização GPS no início e fim dos plantões para segurança dos pacientes (LGPD).")
 
@@ -554,8 +576,10 @@ with aba_cuidador:
                         st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
                     else:
                         foto_bytes = processar_imagem_upload(foto_upload) if foto_upload else None
-                        doc_bytes = doc_upload.getvalue() if doc_upload else None
-                        doc_nome = doc_upload.name if doc_upload else "Não anexado"
+                        rg_pack = processar_documento_upload(rg_upload)
+                        end_pack = processar_documento_upload(endereco_upload)
+                        ant_pack = processar_documento_upload(antecedentes_upload)
+                        cert_pack = processar_documento_upload(certificado_upload)
 
                         ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
                             nome=nome,
@@ -571,8 +595,14 @@ with aba_cuidador:
                             curso_info=curso,
                             bio=bio,
                             foto_bytes=foto_bytes,
-                            doc_bytes=doc_bytes,
-                            doc_nome=doc_nome,
+                            doc_rg_bytes=rg_pack[0] if rg_pack else None,
+                            doc_rg_nome=rg_pack[1] if rg_pack else None,
+                            doc_endereco_bytes=end_pack[0] if end_pack else None,
+                            doc_endereco_nome=end_pack[1] if end_pack else None,
+                            doc_antecedentes_bytes=ant_pack[0] if ant_pack else None,
+                            doc_antecedentes_nome=ant_pack[1] if ant_pack else None,
+                            doc_certificado_bytes=cert_pack[0] if cert_pack else None,
+                            doc_certificado_nome=cert_pack[1] if cert_pack else None,
                             aceite_biometria=1,
                         )
                         if not ok:
@@ -723,7 +753,7 @@ with aba_backend:
         sub_alocacao, sub_biometria, sub_prof, sub_dash, sub_cms = st.tabs([
             "📅 Pedidos & Alocação de Equipe",
             "📸 Auditoria Check-in Facial",
-            "🛡️ Banco de Cuidadores (Editar/Aprovar)",
+            "🛡️ Banco de Cuidadores (Dossiê & Edição)",
             "📊 Financeiro & Relatórios",
             "🎨 Regras & Taxas (CMS)",
         ])
@@ -816,7 +846,7 @@ with aba_backend:
                             st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
 
         with sub_prof:
-            st.markdown("#### Curadoria, Edição de Dados e Foto Oficial dos Cuidadores")
+            st.markdown("#### Dossiê Completo, Documentos Individuais e Edição")
             filtro_st = st.selectbox("Filtrar por status:", ["todos", "pendente", "aprovado", "recusado"])
             lista_prof = listar_cuidadores(status=filtro_st)
 
@@ -829,22 +859,22 @@ with aba_backend:
                         else:
                             st.warning("Sem foto oficial")
                         nova_foto_up = st.file_uploader(
-                            "Subir / Trocar Foto (JPG/PNG/WebP)",
-                            type=["jpg", "jpeg", "png", "webp"],
+                            "Subir / Trocar Foto Oficial",
                             key=f"up_foto_{p['id']}",
                         )
-                        if p.get("doc_bytes"):
-                            st.download_button(
-                                f"📎 Baixar Doc ({p.get('doc_nome', 'doc')})",
-                                data=p["doc_bytes"],
-                                file_name=p.get("doc_nome", "documento"),
-                                key=f"adm_dl_{p['id']}",
-                                use_container_width=True,
-                            )
+
                     with c_dados:
                         verif_txt = "✅ E-mail Verificado" if p.get("email_verificado") else "⚠️ E-mail Pendente"
                         st.markdown(f"#### #{p['id']} — {p['nome']} (`{p['status'].upper()}`) — {verif_txt}")
                         st.caption(f"E-mail: {p.get('email', '-')} | CPF: {p['cpf']}")
+
+                        # Checklist visual dos 4 documentos
+                        st_rg = "✅ RG/CPF" if p.get("doc_rg_bytes") else "❌ RG/CPF"
+                        st_end = "✅ Endereço" if p.get("doc_endereco_bytes") else "❌ Endereço"
+                        st_ant = "✅ Antecedentes" if p.get("doc_antecedentes_bytes") else "❌ Antecedentes"
+                        st_cert = "✅ Certificado" if p.get("doc_certificado_bytes") else "❌ Certificado"
+                        st.markdown(f"**Checklist Documental:** {st_rg} &nbsp;|&nbsp; {st_end} &nbsp;|&nbsp; {st_ant} &nbsp;|&nbsp; {st_cert}")
+
                         ed_nome = st.text_input("Nome completo:", value=p["nome"], key=f"ed_nome_{p['id']}")
                         ec1, ec2, ec3 = st.columns(3)
                         with ec1:
@@ -855,7 +885,27 @@ with aba_backend:
                             ed_bai = st.text_input("Bairro:", value=p["bairro"], key=f"ed_bai_{p['id']}")
                         ed_esp = st.text_input("Especialidades:", value=p["especialidades"], key=f"ed_esp_{p['id']}")
                         ed_cur = st.text_input("Formação:", value=p["curso_info"], key=f"ed_cur_{p['id']}")
-                        ed_bio = st.text_area("Bio / Apresentação:", value=p["bio"], height=75, key=f"ed_bio_{p['id']}")
+                        ed_bio = st.text_area("Bio / Apresentação:", value=p["bio"], height=68, key=f"ed_bio_{p['id']}")
+
+                        with st.expander("📂 Gerenciar / Baixar / Substituir Documentos Individuais"):
+                            d_col1, d_col2 = st.columns(2)
+                            with d_col1:
+                                if p.get("doc_rg_bytes"):
+                                    st.download_button("⬇️ Baixar RG / CNH", data=p["doc_rg_bytes"], file_name=p.get("doc_rg_nome") or "rg.jpg", key=f"dl_rg_{p['id']}", use_container_width=True)
+                                up_rg_adm = st.file_uploader("Enviar/Trocar RG/CNH", key=f"up_rg_{p['id']}")
+
+                                if p.get("doc_antecedentes_bytes"):
+                                    st.download_button("⬇️ Baixar Antecedentes", data=p["doc_antecedentes_bytes"], file_name=p.get("doc_antecedentes_nome") or "antecedentes.jpg", key=f"dl_ant_{p['id']}", use_container_width=True)
+                                up_ant_adm = st.file_uploader("Enviar/Trocar Antecedentes", key=f"up_ant_{p['id']}")
+
+                            with d_col2:
+                                if p.get("doc_endereco_bytes"):
+                                    st.download_button("⬇️ Baixar Comp. Endereço", data=p["doc_endereco_bytes"], file_name=p.get("doc_endereco_nome") or "endereco.jpg", key=f"dl_end_{p['id']}", use_container_width=True)
+                                up_end_adm = st.file_uploader("Enviar/Trocar Endereço", key=f"up_end_{p['id']}")
+
+                                if p.get("doc_certificado_bytes"):
+                                    st.download_button("⬇️ Baixar Certificado", data=p["doc_certificado_bytes"], file_name=p.get("doc_certificado_nome") or "certificado.jpg", key=f"dl_cert_{p['id']}", use_container_width=True)
+                                up_cert_adm = st.file_uploader("Enviar/Trocar Certificado", key=f"up_cert_{p['id']}")
 
                     with c_ctrl:
                         novo_st = st.selectbox(
@@ -873,6 +923,11 @@ with aba_backend:
                         with b_save:
                             if st.button("💾 Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
                                 foto_tratada = processar_imagem_upload(nova_foto_up) if nova_foto_up else None
+                                rg_tratado = processar_documento_upload(up_rg_adm) if up_rg_adm else None
+                                end_tratado = processar_documento_upload(up_end_adm) if up_end_adm else None
+                                ant_tratado = processar_documento_upload(up_ant_adm) if up_ant_adm else None
+                                cert_tratado = processar_documento_upload(up_cert_adm) if up_cert_adm else None
+
                                 atualizar_cuidador_completo_admin(
                                     cuidador_id=p["id"],
                                     nome=ed_nome,
@@ -888,8 +943,12 @@ with aba_backend:
                                     nota=nova_nota,
                                     destaque=novo_dest,
                                     nova_foto_bytes=foto_tratada,
+                                    novo_rg=rg_tratado,
+                                    novo_endereco=end_tratado,
+                                    novo_antecedentes=ant_tratado,
+                                    novo_certificado=cert_tratado,
                                 )
-                                st.success("Cadastro atualizado!")
+                                st.success("Dossiê atualizado!")
                                 st.rerun()
                         with b_del:
                             if st.button("🗑️ Excluir", key=f"dl_{p['id']}", use_container_width=True):
