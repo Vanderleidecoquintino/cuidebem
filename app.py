@@ -1,11 +1,13 @@
+
 import io
+import random
 import os
 import smtplib
 from email.message import EmailMessage
 from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
-from datetime import date
+from datetime import date, datetime
 from database import (
     init_db,
     obter_configs,
@@ -225,10 +227,11 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-aba_inicio, aba_familia, aba_cuidador, aba_backend = st.tabs([
+aba_inicio, aba_familia, aba_cuidador, aba_iot, aba_backend = st.tabs([
     "🏛️ Institucional & Equipe",
     "👨‍👩‍👧 Área da Família (Orçamento & Diário)",
     "🤝 Área do Cuidador (Login & Cadastro)",
+    "📡 IoT & Sensores (ESP32)",
     "⚙️ Back-end & Gestão (Admin)",
 ])
 
@@ -720,8 +723,140 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             )
                             st.success("Atividade registrada no diário da família!")
 
+
 # ==============================================================================
-# ABA 4: BACK-END & GESTÃO DA AGÊNCIA (ADMIN)
+# ABA 4: SIMULADOR IoT & SENSORES (ESP32 VIRTUAL) INTEGRADO AO DIÁRIO
+# ==============================================================================
+with aba_iot:
+    st.subheader("📡 Simulador IoT & Telemetria (ESP32 Virtual)")
+    st.caption("Simula exatamente o pacote JSON que um ESP32 físico enviará via Wi-Fi. Os alertas de pânico e leituras críticas podem ser gravados direto no Diário de Plantão da família.")
+
+    if "historico_esp" not in st.session_state:
+        st.session_state["historico_esp"] = []
+
+    def _gerar_pacote_esp32(paciente, decubito, temp, umidade, botao_panico=False, movimento=True):
+        return {
+            "device_id": "ESP32-QUARTO-01",
+            "paciente": paciente,
+            "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S") if "datetime" in globals() else date.today().strftime("%d/%m/%Y"),
+            "ambiente": {
+                "temperatura_c": round(temp, 1),
+                "umidade_pct": int(umidade),
+            },
+            "leito": {
+                "decubito_atual": decubito,
+                "movimento_detectado": movimento,
+            },
+            "alerta_panico": botao_panico,
+        }
+
+    sols_iot = listar_solicitacoes()
+    cuid_iot = listar_cuidadores(status="aprovado")
+    cuidador_padrao_id = cuid_iot[0]["id"] if cuid_iot else 1
+
+    col_iot1, col_iot2 = st.columns([1.1, 1.4], gap="large")
+
+    with col_iot1:
+        st.markdown("#### 1. Painel de Controle do ESP32 Virtual")
+        with st.container(border=True):
+            if sols_iot:
+                sol_iot_sel = st.selectbox(
+                    "Vincular ao Contrato / Paciente:",
+                    options=sols_iot,
+                    format_func=lambda x: f"Contrato #{x['id']:04d} — {x['paciente_nome']}",
+                    key="iot_sol_sel",
+                )
+                paciente_iot = sol_iot_sel["paciente_nome"]
+                sol_iot_id = sol_iot_sel["id"]
+            else:
+                sol_iot_sel = None
+                paciente_iot = st.text_input("Paciente no leito", value="Dona Helena", key="iot_pac_txt")
+                sol_iot_id = None
+
+            decubito_iot = st.selectbox(
+                "Posição atual (simulada pela câmera / sensor)",
+                [
+                    "Decúbito Dorsal (barriga para cima)",
+                    "Decúbito Lateral Esquerdo",
+                    "Decúbito Lateral Direito",
+                ],
+                key="iot_decubito",
+            )
+            temp_iot = st.slider("Temperatura do quarto (°C)", 18.0, 32.0, 23.5, 0.5, key="iot_temp")
+            umidade_iot = st.slider("Umidade do ar (%)", 20, 90, 55, 1, key="iot_umid")
+            movimento_iot = st.toggle("Movimento / presença detectada no quarto", value=True, key="iot_mov")
+            salvar_no_diario = st.checkbox("Registrar alertas automaticamente no Diário de Plantão", value=True, key="iot_save_diario")
+
+            cb1, cb2 = st.columns(2)
+            with cb1:
+                if st.button("📤 Enviar Leitura Normal", type="primary", use_container_width=True, key="btn_iot_ok"):
+                    pacote = _gerar_pacote_esp32(paciente_iot, decubito_iot, temp_iot, umidade_iot, botao_panico=False, movimento=movimento_iot)
+                    st.session_state["historico_esp"].insert(0, pacote)
+                    if salvar_no_diario and sol_iot_id:
+                        obs_msg = f"[ESP32] {temp_iot}°C | Umidade {umidade_iot}% | Posição: {decubito_iot}"
+                        if umidade_iot < 40:
+                            obs_msg += " (⚠️ Umidade baixa — atenção para BiPAP/TQT)"
+                        registrar_evento_diario(sol_iot_id, cuidador_padrao_id, paciente_iot, "Telemetria IoT (ESP32)", obs_msg)
+                    st.success("Pacote recebido e processado!")
+
+            with cb2:
+                if st.button("🚨 Simular Botão de Pânico", use_container_width=True, key="btn_iot_panico"):
+                    pacote = _gerar_pacote_esp32(paciente_iot, decubito_iot, temp_iot, umidade_iot, botao_panico=True, movimento=True)
+                    st.session_state["historico_esp"].insert(0, pacote)
+                    if salvar_no_diario and sol_iot_id:
+                        registrar_evento_diario(
+                            sol_iot_id,
+                            cuidador_padrao_id,
+                            paciente_iot,
+                            "🚨 ALERTA DE PÂNICO (ESP32)",
+                            f"Botão físico acionado no quarto! Última posição: {decubito_iot} | Temp: {temp_iot}°C | Umidade: {umidade_iot}%",
+                        )
+                    st.error("ALERTA DE PÂNICO DISPARADO!")
+
+            if st.button("🎲 Gerar Leitura Aleatória", use_container_width=True, key="btn_iot_rand"):
+                pacote = _gerar_pacote_esp32(
+                    paciente_iot,
+                    random.choice([
+                        "Decúbito Dorsal (barriga para cima)",
+                        "Decúbito Lateral Esquerdo",
+                        "Decúbito Lateral Direito",
+                    ]),
+                    random.uniform(20.0, 29.0),
+                    random.randint(35, 78),
+                    botao_panico=False,
+                    movimento=random.choice([True, False]),
+                )
+                st.session_state["historico_esp"].insert(0, pacote)
+
+    with col_iot2:
+        st.markdown("#### 2. O que a Plataforma CuidaBem Recebe")
+        if not st.session_state["historico_esp"]:
+            st.info("Clique em **Enviar Leitura Normal** ou **Simular Botão de Pânico** ao lado para ver o ESP32 virtual funcionando.")
+        else:
+            ultimo = st.session_state["historico_esp"][0]
+
+            if ultimo["alerta_panico"]:
+                st.error(f"🚨 **CHAMADO URGENTE** — `{ultimo['device_id']}` acionou o botão físico para **{ultimo['paciente']}** em `{ultimo['timestamp']}`!")
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Temperatura", f"{ultimo['ambiente']['temperatura_c']} °C")
+            m2.metric("Umidade", f"{ultimo['ambiente']['umidade_pct']}%")
+            m3.metric("Presença", "Sim" if ultimo["leito"]["movimento_detectado"] else "Ausente")
+
+            if ultimo["ambiente"]["umidade_pct"] < 40:
+                st.warning("⚠️ Umidade baixa no quarto — atenção especial para pacientes em uso de **BiPAP/CPAP** ou **traqueostomia**.")
+
+            st.markdown(f"**Última posição detectada:** `{ultimo['leito']['decubito_atual']}`")
+            st.markdown("**Pacote JSON bruto (idêntico ao que o ESP32 real vai enviar):**")
+            st.json(ultimo)
+
+            with st.expander(f"📋 Histórico de leituras ({len(st.session_state['historico_esp'])})"):
+                for item in st.session_state["historico_esp"][:10]:
+                    tag = "🚨 PÂNICO" if item["alerta_panico"] else "OK"
+                    st.write(f"`[{item['timestamp']}]` **{tag}** | {item['ambiente']['temperatura_c']}°C / {item['ambiente']['umidade_pct']}% | {item['leito']['decubito_atual']}")
+
+# ==============================================================================
+# ABA 5: BACK-END & GESTÃO DA AGÊNCIA (ADMIN)
 # ==============================================================================
 with aba_backend:
     st.subheader("⚙️ Back-end & Coordenação Operacional")
@@ -1008,3 +1143,4 @@ with aba_backend:
                     salvar_config("taxa_administracao", nova_taxa)
                     st.success("Regras e configurações atualizadas!")
                     st.rerun()
+                    
