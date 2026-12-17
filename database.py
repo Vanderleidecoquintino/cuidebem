@@ -69,7 +69,7 @@ def _blob(data):
 
 
 def _garantir_colunas_pg(cur):
-    """Garante de forma segura que colunas novas da v8.3 existam no PostgreSQL/Supabase."""
+    """Garante de forma segura que colunas novas existam no PostgreSQL/Supabase."""
     novas_solicitacoes = [
         ("familia_email", "TEXT DEFAULT ''"),
         ("familia_senha_hash", "TEXT DEFAULT ''"),

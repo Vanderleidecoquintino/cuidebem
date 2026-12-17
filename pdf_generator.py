@@ -35,7 +35,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     pdf.set_auto_page_break(auto=True, margin=18)
     pdf.add_page()
 
-    # Dados da Solicitação / Família / Endereço Completo
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(27, 73, 101)
     pdf.cell(0, 7, _txt("1. DADOS DA CONTRATANTE (FAMILIA), PACIENTE E LOCAL DO ATENDIMENTO"), new_x="LMARGIN", new_y="NEXT")
@@ -80,7 +79,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     ))
     pdf.ln(3)
 
-    # Observações de Triagem
     obs = solicitacao.get("observacoes_triagem")
     if obs:
         pdf.set_font("Helvetica", "B", 10)
@@ -89,7 +87,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
         pdf.multi_cell(0, 5, _txt(obs))
         pdf.ln(3)
 
-    # Profissionais Alocados (com Categoria e COREN)
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(27, 73, 101)
     pdf.cell(0, 7, _txt("2. PROFISSIONAIS ESCALADOS"), new_x="LMARGIN", new_y="NEXT")
@@ -112,7 +109,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
 
     pdf.ln(2)
 
-    # Valores
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(27, 73, 101)
     pdf.cell(0, 7, _txt("3. CONDICOES FINANCEIRAS"), new_x="LMARGIN", new_y="NEXT")
@@ -130,7 +126,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     ))
     pdf.ln(4)
 
-    # Cláusulas Básicas
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(27, 73, 101)
     pdf.cell(0, 7, _txt("4. DISPOSICOES GERAIS"), new_x="LMARGIN", new_y="NEXT")
@@ -148,7 +143,6 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     ))
     pdf.ln(12)
 
-    # Assinaturas
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(30, 30, 30)
     pdf.cell(90, 6, _txt("____________________________________"), align="C")

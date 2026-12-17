@@ -262,7 +262,7 @@ OPCOES_CATEGORIA = [
 
 aba_inicio, aba_familia, aba_cuidador, aba_iot, aba_backend = st.tabs([
     "🏛️ Institucional & Equipe",
-    "👨‍👩‍👧 Área da Família (Orçamento & Diário)",
+    "👨‍👩‍👧 Área da Família (Login & Orçamento)",
     "🤝 Área do Cuidador (Login & Cadastro)",
     "📡 IoT & Sensores (ESP32)",
     "⚙️ Back-end & Gestão (Admin)",
@@ -303,7 +303,7 @@ with aba_inicio:
     </div>
     """, unsafe_allow_html=True)
 
-    st.info("📌 **Acesso Rápido:** Famílias solicitam orçamento e acessam o diário privado na aba **👨‍👩‍👧 Área da Família** | Profissionais criam conta ou fazem check-in facial na aba **🤝 Área do Cuidador**.")
+    st.info("📌 **Acesso Rápido:** Famílias entram ou criam solicitação na aba **👨‍👩‍👧 Área da Família** | Profissionais entram ou fazem cadastro na aba **🤝 Área do Cuidador**.")
 
     p1, p2, p3 = st.columns(3, gap="medium")
     with p1:
@@ -362,215 +362,218 @@ with aba_inicio:
                         st.caption(c["curso_info"])
 
 # ==============================================================================
-# ABA 2: ÁREA DA FAMÍLIA (COM ENDEREÇO COMPLETO, FICHA DO PACIENTE E LOGIN PRIVADO)
+# ABA 2: ÁREA PRIVADA DA FAMÍLIA (PADRONIZADA IGUAL AO CUIDADOR E ADMIN)
 # ==============================================================================
 with aba_familia:
-    st.subheader("Passo 1: Triagem & Simulador de Escala")
-    st.write("Configure a necessidade do seu familiar. Nossa plataforma calcula automaticamente o dimensionamento da equipe e o investimento:")
-
-    with st.container(border=True):
-        c1, c2 = st.columns(2)
-        with c1:
-            cidade_busca = st.text_input("Cidade do atendimento *", value="Diadema")
-            bairro_busca = st.text_input("Bairro do atendimento *", value="Centro")
-            tipo_atendimento = st.selectbox(
-                "Perfil de quem receberá o cuidado",
-                ["Pessoa Idosa", "Acompanhamento Hospitalar", "Pessoa com Deficiência (PcD)", "Criança"],
-            )
-            modalidade = st.selectbox(
-                "Plano / Modalidade de Cobertura *",
-                [
-                    "Pacote Mensal Integral 30 dias / 24h (Escala 12x36 - 4 Cuidadores)",
-                    "Pacote Mensal Diurno ou Noturno 30 dias / 12h (Escala 12x36 - 2 Cuidadores)",
-                    "Pacote Semanal 7 dias / 24h (14 Plantões de 12h - 2 a 4 Cuidadores)",
-                    "Plantão Avulso 24h (2 Plantões de 12h - 2 Cuidadores)",
-                    "Plantão Avulso 12h (1 Plantão - 1 Cuidador)",
-                ],
-            )
-
-        with c2:
-            st.markdown("**Atividades necessárias na rotina:**")
-            rotina_alzheimer = st.checkbox("Apoio especializado para Alzheimer / Demência")
-            rotina_mobilidade = st.checkbox("Auxílio para banho, troca e mobilidade reduzida")
-            rotina_medicacao_oral = st.checkbox("Administração de medicação via oral já prescrita")
-            exige_enfermagem = st.checkbox(
-                "⚠️ O paciente necessita de curativos complexos, sondas, aspiração ou medicação injetável/venosa"
-            )
-
-    if exige_enfermagem:
-        st.error("""🚨 **Alerta de Segurança Clínica (COREN / Lei nº 7.498/1986):**
-
-Procedimentos invasivos, manuseio de sondas, curativos complexos e medicações injetáveis **não podem ser executados por cuidadores** — exigem profissional de Enfermagem sob supervisão de Enfermeiro.
-
-Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamente para acompanhamento e atividades da vida diária.""")
-    else:
-        valor_base_repasse = float(cfg.get("valor_base_plantao_12h", 170))
-        taxa_adm_pct = float(cfg.get("taxa_administracao", 25))
-
-        if "30 dias / 24h" in modalidade:
-            qtd_plantoes = 60
-            qtd_profissionais = 4
-            explicacao_escala = "60 plantões de 12h no mês, operados por **4 cuidadores em revezamento 12x36** (2 no turno diurno e 2 no turno noturno), garantindo descanso seguro e zero sobrecarga."
-        elif "30 dias / 12h" in modalidade:
-            qtd_plantoes = 30
-            qtd_profissionais = 2
-            explicacao_escala = "30 plantões de 12h no mês, operados por **2 cuidadores em revezamento 12x36** (dias pares e ímpares)."
-        elif "7 dias / 24h" in modalidade:
-            qtd_plantoes = 14
-            qtd_profissionais = 2
-            explicacao_escala = "14 plantões de 12h na semana, operados por **2 a 4 cuidadores** em turnos alternados."
-        elif "Avulso 24h" in modalidade:
-            qtd_plantoes = 2
-            qtd_profissionais = 2
-            explicacao_escala = "2 plantões seguidos de 12h (1 cuidador diurno + 1 cuidador noturno)."
-        else:
-            qtd_plantoes = 1
-            qtd_profissionais = 1
-            explicacao_escala = "1 plantão de 12h com 1 profissional designado pela coordenação."
-
-        repasse_total = round(qtd_plantoes * valor_base_repasse, 2)
-        fator = max(0.1, 1.0 - (taxa_adm_pct / 100.0))
-        valor_total_cliente = round(repasse_total / fator, 2)
-        taxa_agencia_valor = round(valor_total_cliente - repasse_total, 2)
-        valor_unitario_cliente = round(valor_total_cliente / qtd_plantoes, 2)
-
-        st.divider()
-        st.subheader("Passo 2: Dimensionamento, Endereço Completo & Cadastro da Família")
-        with st.container(border=True):
-            oc1, oc2, oc3, oc4 = st.columns(4)
-            oc1.metric("Equipe Dimensionada", f"{qtd_profissionais} Cuidador(es)")
-            oc2.metric("Total de Plantões (12h)", f"{qtd_plantoes} plantões")
-            oc3.metric("Valor por Plantão (12h)", f"R$ {valor_unitario_cliente:.2f}")
-            oc4.metric("Investimento Total", f"R$ {valor_total_cliente:.2f}")
-            st.info(f"""📋 **Como funciona esta escala:** {explicacao_escala}
-
-🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital privado e substituição garantida em caso de imprevistos.""")
-
-            with st.form("form_solicitar_atendimento"):
-                st.markdown("#### 2.1 Dados do Responsável & Acesso Privado (Login da Família)")
-                st.caption("Seu e-mail e senha serão usados para acompanhar o diário, check-in facial e contrato — ninguém mais terá acesso aos dados do paciente.")
-                fc1, fc2 = st.columns(2)
-                with fc1:
-                    fam_nome = st.text_input("Nome completo do(a) Responsável *")
-                    fam_cpf = st.text_input("CPF do(a) Responsável *", placeholder="000.000.000-00")
-                    fam_email = st.text_input("E-mail do(a) Responsável (será seu login) *", placeholder="familia@exemplo.com")
-                    fam_senha = st.text_input("Crie uma senha de acesso (mín. 6 caracteres) *", type="password")
-                with fc2:
-                    fam_parentesco = st.text_input("Parentesco com o paciente", placeholder="Ex: Filho(a), Cônjuge, Neto(a)")
-                    fam_tel = st.text_input("WhatsApp para contato *", placeholder="(11) 99999-9999")
-                    contato_emerg = st.text_input("Contato de emergência secundário", placeholder="Nome + telefone (outro familiar/vizinho)")
-                    fam_senha_conf = st.text_input("Confirme sua senha *", type="password")
-
-                st.divider()
-                st.markdown("#### 2.2 Endereço Completo do Local de Atendimento")
-                e1, e2 = st.columns([2.5, 1])
-                with e1:
-                    end_rua = st.text_input("Rua / Avenida e Número *", placeholder="Ex: Rua das Flores, 120")
-                with e2:
-                    end_cep = st.text_input("CEP *", placeholder="09910-000")
-                e3, e4 = st.columns(2)
-                with e3:
-                    end_comp = st.text_input("Complemento / Apto / Bloco", placeholder="Ex: Casa 2 / Apto 41 Bloco B")
-                with e4:
-                    end_ref = st.text_input("Ponto de referência / Regras da portaria", placeholder="Ex: Portão azul, portaria pede RG, tem cachorro")
-
-                st.divider()
-                st.markdown("#### 2.3 Ficha de Identificação & Foto do Paciente (Privada)")
-                st.caption("Visível apenas para você (logado), para o cuidador escalado e para a coordenação CuidaBem.")
-                pf1, pf2 = st.columns(2)
-                with pf1:
-                    pac_nome = st.text_input("Nome do(a) Paciente *", value="Dona Helena")
-                    pac_idade = st.text_input("Idade ou Data de Nascimento", placeholder="Ex: 82 anos")
-                    data_ini = st.date_input("Data prevista de início *", value=date.today())
-                with pf2:
-                    pac_alergias = st.text_input("Alergias / Restrições alimentares", placeholder="Ex: Dipirona, látex, intolerância à lactose")
-                    pac_equip = st.text_input("Equipamentos em uso", placeholder="Ex: Cadeira de rodas, andador, cama hospitalar")
-                    plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
-
-                pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
-
-                necessidades = []
-                if rotina_alzheimer:
-                    necessidades.append("Apoio Alzheimer/Demência")
-                if rotina_mobilidade:
-                    necessidades.append("Banho/Higiene/Mobilidade")
-                if rotina_medicacao_oral:
-                    necessidades.append("Medicação via oral prescrita")
-                obs_triagem = f"{tipo_atendimento} | " + (", ".join(necessidades) if necessidades else "Acompanhamento diário")
-
-                if st.form_submit_button("✅ Enviar Solicitação e Criar Meu Acesso Privado", type="primary", width="stretch"):
-                    if not fam_nome or not fam_cpf or not fam_tel or not fam_email or not fam_senha or not pac_nome or not end_rua or not end_cep:
-                        st.error("Preencha todos os campos obrigatórios marcados com * (incluindo e-mail, senha e endereço completo).")
-                    elif len(fam_senha) < 6:
-                        st.error("A senha deve ter pelo menos 6 caracteres.")
-                    elif fam_senha != fam_senha_conf:
-                        st.error("A confirmação de senha não confere.")
-                    else:
-                        pac_foto_bytes = processar_imagem_upload(pac_foto_up) if pac_foto_up else None
-                        sid = criar_solicitacao(
-                            familia_nome=fam_nome,
-                            familia_cpf=fam_cpf,
-                            familia_telefone=fam_tel,
-                            cidade_atendimento=cidade_busca,
-                            bairro_atendimento=bairro_busca,
-                            paciente_nome=pac_nome,
-                            modalidade=modalidade,
-                            qtd_plantoes=qtd_plantoes,
-                            qtd_profissionais=qtd_profissionais,
-                            data_inicio=data_ini.strftime("%d/%m/%Y"),
-                            valor_repasse_total=repasse_total,
-                            taxa_agencia_valor=taxa_agencia_valor,
-                            valor_total_cliente=valor_total_cliente,
-                            observacoes_triagem=obs_triagem,
-                            familia_email=fam_email,
-                            familia_senha=fam_senha,
-                            parentesco_responsavel=fam_parentesco,
-                            cep_atendimento=end_cep,
-                            endereco_atendimento=end_rua,
-                            complemento_atendimento=end_comp,
-                            referencia_acesso=end_ref,
-                            paciente_idade=pac_idade,
-                            paciente_alergias=pac_alergias,
-                            paciente_equipamentos=pac_equip,
-                            contato_emergencia=contato_emerg,
-                            plano_saude_ref=plano_ref,
-                            paciente_foto_bytes=pac_foto_bytes,
-                        )
-                        st.session_state["familia_email_logado"] = fam_email.strip().lower()
-                        st.success(f"Solicitação **#{sid:04d}** enviada! Seu acesso privado foi criado e você já está logado(a) logo abaixo no **Passo 3**.")
-
-    # ==========================================================================
-    # PASSO 3: ÁREA PRIVADA DA FAMÍLIA (EXIGE LOGIN — ZERO EXPOSIÇÃO PÚBLICA)
-    # ==========================================================================
-    st.divider()
-    st.subheader("Passo 3: Acompanhamento ao Vivo (Acesso Privado da Família)")
-
     if "familia_email_logado" not in st.session_state:
         st.session_state["familia_email_logado"] = None
 
     if not st.session_state["familia_email_logado"]:
-        with st.container(border=True):
-            st.markdown("#### 🔒 Entre para ver apenas os seus contratos, diário e check-in facial")
-            st.caption("Por segurança e privacidade (LGPD), os contratos não ficam públicos.")
-            fl1, fl2 = st.columns(2)
-            with fl1:
-                fam_login_email = st.text_input("E-mail cadastrado na solicitação:", key="fam_login_email")
-            with fl2:
-                fam_login_senha = st.text_input("Sua senha:", type="password", key="fam_login_senha")
+        st.subheader("👨‍👩‍👧 Portal da Família")
+        st.write("Acesse sua área restrita com e-mail e senha para acompanhar o diário e check-in facial, ou crie uma nova solicitação de atendimento.")
 
-            if st.button("Entrar na Área da Família", type="primary", width="stretch", key="btn_fam_login"):
-                sols_ok, msg_f = autenticar_familia(fam_login_email, fam_login_senha)
-                if sols_ok:
-                    st.session_state["familia_email_logado"] = fam_login_email.strip().lower()
-                    st.rerun()
+        tab_fam_login, tab_fam_criar = st.tabs([
+            "🔑 Entrar na Minha Conta",
+            "📝 Criar Conta / Nova Solicitação",
+        ])
+
+        with tab_fam_login:
+            with st.container(border=True):
+                st.markdown("#### Acesso Individual da Família")
+                st.caption("Por segurança e privacidade (LGPD), os contratos e o diário ficam visíveis apenas para o responsável autenticado.")
+                fam_login_email = st.text_input("E-mail cadastrado:", key="fam_login_email")
+                fam_login_senha = st.text_input("Senha:", type="password", key="fam_login_senha")
+
+                if st.button("Entrar na Área da Família", type="primary", width="stretch", key="btn_fam_login"):
+                    sols_ok, msg_f = autenticar_familia(fam_login_email, fam_login_senha)
+                    if sols_ok:
+                        st.session_state["familia_email_logado"] = fam_login_email.strip().lower()
+                        st.rerun()
+                    else:
+                        st.error(msg_f)
+
+        with tab_fam_criar:
+            st.markdown("#### Passo 1: Triagem & Simulador de Escala")
+            st.write("Configure a necessidade do seu familiar. Nossa plataforma calcula automaticamente o dimensionamento da equipe e o investimento:")
+
+            with st.container(border=True):
+                c1, c2 = st.columns(2)
+                with c1:
+                    cidade_busca = st.text_input("Cidade do atendimento *", value="Diadema", key="fam_cid")
+                    bairro_busca = st.text_input("Bairro do atendimento *", value="Centro", key="fam_bai")
+                    tipo_atendimento = st.selectbox(
+                        "Perfil de quem receberá o cuidado",
+                        ["Pessoa Idosa", "Acompanhamento Hospitalar", "Pessoa com Deficiência (PcD)", "Criança"],
+                        key="fam_tipo",
+                    )
+                    modalidade = st.selectbox(
+                        "Plano / Modalidade de Cobertura *",
+                        [
+                            "Pacote Mensal Integral 30 dias / 24h (Escala 12x36 - 4 Cuidadores)",
+                            "Pacote Mensal Diurno ou Noturno 30 dias / 12h (Escala 12x36 - 2 Cuidadores)",
+                            "Pacote Semanal 7 dias / 24h (14 Plantões de 12h - 2 a 4 Cuidadores)",
+                            "Plantão Avulso 24h (2 Plantões de 12h - 2 Cuidadores)",
+                            "Plantão Avulso 12h (1 Plantão - 1 Cuidador)",
+                        ],
+                        key="fam_mod",
+                    )
+
+                with c2:
+                    st.markdown("**Atividades necessárias na rotina:**")
+                    rotina_alzheimer = st.checkbox("Apoio especializado para Alzheimer / Demência", key="fam_alz")
+                    rotina_mobilidade = st.checkbox("Auxílio para banho, troca e mobilidade reduzida", key="fam_mob")
+                    rotina_medicacao_oral = st.checkbox("Administração de medicação via oral já prescrita", key="fam_med")
+                    exige_enfermagem = st.checkbox(
+                        "⚠️ O paciente necessita de curativos complexos, sondas, aspiração ou medicação injetável/venosa",
+                        key="fam_enf",
+                    )
+
+            if exige_enfermagem:
+                st.error("""🚨 **Alerta de Segurança Clínica (COREN / Lei nº 7.498/1986):**
+
+Procedimentos invasivos, manuseio de sondas, curativos complexos e medicações injetáveis **não podem ser executados por cuidadores** — exigem profissional de Enfermagem sob supervisão de Enfermeiro.
+
+Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamente para acompanhamento e atividades da vida diária.""")
+            else:
+                valor_base_repasse = float(cfg.get("valor_base_plantao_12h", 170))
+                taxa_adm_pct = float(cfg.get("taxa_administracao", 25))
+
+                if "30 dias / 24h" in modalidade:
+                    qtd_plantoes = 60
+                    qtd_profissionais = 4
+                    explicacao_escala = "60 plantões de 12h no mês, operados por **4 cuidadores em revezamento 12x36** (2 no turno diurno e 2 no turno noturno), garantindo descanso seguro e zero sobrecarga."
+                elif "30 dias / 12h" in modalidade:
+                    qtd_plantoes = 30
+                    qtd_profissionais = 2
+                    explicacao_escala = "30 plantões de 12h no mês, operados por **2 cuidadores em revezamento 12x36** (dias pares e ímpares)."
+                elif "7 dias / 24h" in modalidade:
+                    qtd_plantoes = 14
+                    qtd_profissionais = 2
+                    explicacao_escala = "14 plantões de 12h na semana, operados por **2 a 4 cuidadores** em turnos alternados."
+                elif "Avulso 24h" in modalidade:
+                    qtd_plantoes = 2
+                    qtd_profissionais = 2
+                    explicacao_escala = "2 plantões seguidos de 12h (1 cuidador diurno + 1 cuidador noturno)."
                 else:
-                    st.error(msg_f)
+                    qtd_plantoes = 1
+                    qtd_profissionais = 1
+                    explicacao_escala = "1 plantão de 12h com 1 profissional designado pela coordenação."
+
+                repasse_total = round(qtd_plantoes * valor_base_repasse, 2)
+                fator = max(0.1, 1.0 - (taxa_adm_pct / 100.0))
+                valor_total_cliente = round(repasse_total / fator, 2)
+                taxa_agencia_valor = round(valor_total_cliente - repasse_total, 2)
+                valor_unitario_cliente = round(valor_total_cliente / qtd_plantoes, 2)
+
+                st.divider()
+                st.markdown("#### Passo 2: Dimensionamento, Endereço Completo & Cadastro")
+                with st.container(border=True):
+                    oc1, oc2, oc3, oc4 = st.columns(4)
+                    oc1.metric("Equipe Dimensionada", f"{qtd_profissionais} Cuidador(es)")
+                    oc2.metric("Total de Plantões (12h)", f"{qtd_plantoes} plantões")
+                    oc3.metric("Valor por Plantão (12h)", f"R$ {valor_unitario_cliente:.2f}")
+                    oc4.metric("Investimento Total", f"R$ {valor_total_cliente:.2f}")
+                    st.info(f"""📋 **Como funciona esta escala:** {explicacao_escala}
+
+🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital privado e substituição garantida em caso de imprevistos.""")
+
+                    with st.form("form_solicitar_atendimento"):
+                        st.markdown("#### 2.1 Dados do Responsável & Acesso Privado")
+                        fc1, fc2 = st.columns(2)
+                        with fc1:
+                            fam_nome = st.text_input("Nome completo do(a) Responsável *")
+                            fam_cpf = st.text_input("CPF do(a) Responsável *", placeholder="000.000.000-00")
+                            fam_email = st.text_input("E-mail pessoal (será seu login) *", placeholder="familia@exemplo.com")
+                            fam_senha = st.text_input("Crie uma senha de acesso (mín. 6 caracteres) *", type="password")
+                        with fc2:
+                            fam_parentesco = st.text_input("Parentesco com o paciente", placeholder="Ex: Filho(a), Cônjuge, Neto(a)")
+                            fam_tel = st.text_input("WhatsApp para contato *", placeholder="(11) 99999-9999")
+                            contato_emerg = st.text_input("Contato de emergência secundário", placeholder="Nome + telefone (outro familiar/vizinho)")
+                            fam_senha_conf = st.text_input("Confirme sua senha *", type="password")
+
+                        st.divider()
+                        st.markdown("#### 2.2 Endereço Completo do Local de Atendimento")
+                        e1, e2 = st.columns([2.5, 1])
+                        with e1:
+                            end_rua = st.text_input("Rua / Avenida e Número *", placeholder="Ex: Rua das Flores, 120")
+                        with e2:
+                            end_cep = st.text_input("CEP *", placeholder="09910-000")
+                        e3, e4 = st.columns(2)
+                        with e3:
+                            end_comp = st.text_input("Complemento / Apto / Bloco", placeholder="Ex: Casa 2 / Apto 41 Bloco B")
+                        with e4:
+                            end_ref = st.text_input("Ponto de referência / Regras da portaria", placeholder="Ex: Portão azul, portaria pede RG, tem cachorro")
+
+                        st.divider()
+                        st.markdown("#### 2.3 Ficha de Identificação & Foto do Paciente (Privada)")
+                        st.caption("Visível apenas para você (logado), para o cuidador escalado e para a coordenação CuidaBem.")
+                        pf1, pf2 = st.columns(2)
+                        with pf1:
+                            pac_nome = st.text_input("Nome do(a) Paciente *", value="Dona Helena")
+                            pac_idade = st.text_input("Idade ou Data de Nascimento", placeholder="Ex: 82 anos")
+                            data_ini = st.date_input("Data prevista de início *", value=date.today())
+                        with pf2:
+                            pac_alergias = st.text_input("Alergias / Restrições alimentares", placeholder="Ex: Dipirona, látex, intolerância à lactose")
+                            pac_equip = st.text_input("Equipamentos em uso", placeholder="Ex: Cadeira de rodas, andador, cama hospitalar")
+                            plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
+
+                        pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
+
+                        necessidades = []
+                        if rotina_alzheimer:
+                            necessidades.append("Apoio Alzheimer/Demência")
+                        if rotina_mobilidade:
+                            necessidades.append("Banho/Higiene/Mobilidade")
+                        if rotina_medicacao_oral:
+                            necessidades.append("Medicação via oral prescrita")
+                        obs_triagem = f"{tipo_atendimento} | " + (", ".join(necessidades) if necessidades else "Acompanhamento diário")
+
+                        if st.form_submit_button("✅ Criar Conta e Enviar Solicitação", type="primary", width="stretch"):
+                            if not fam_nome or not fam_cpf or not fam_tel or not fam_email or not fam_senha or not pac_nome or not end_rua or not end_cep:
+                                st.error("Preencha todos os campos obrigatórios marcados com * (incluindo e-mail, senha e endereço completo).")
+                            elif len(fam_senha) < 6:
+                                st.error("A senha deve ter pelo menos 6 caracteres.")
+                            elif fam_senha != fam_senha_conf:
+                                st.error("A confirmação de senha não confere.")
+                            else:
+                                pac_foto_bytes = processar_imagem_upload(pac_foto_up) if pac_foto_up else None
+                                criar_solicitacao(
+                                    familia_nome=fam_nome,
+                                    familia_cpf=fam_cpf,
+                                    familia_telefone=fam_tel,
+                                    cidade_atendimento=cidade_busca,
+                                    bairro_atendimento=bairro_busca,
+                                    paciente_nome=pac_nome,
+                                    modalidade=modalidade,
+                                    qtd_plantoes=qtd_plantoes,
+                                    qtd_profissionais=qtd_profissionais,
+                                    data_inicio=data_ini.strftime("%d/%m/%Y"),
+                                    valor_repasse_total=repasse_total,
+                                    taxa_agencia_valor=taxa_agencia_valor,
+                                    valor_total_cliente=valor_total_cliente,
+                                    observacoes_triagem=obs_triagem,
+                                    familia_email=fam_email,
+                                    familia_senha=fam_senha,
+                                    parentesco_responsavel=fam_parentesco,
+                                    cep_atendimento=end_cep,
+                                    endereco_atendimento=end_rua,
+                                    complemento_atendimento=end_comp,
+                                    referencia_acesso=end_ref,
+                                    paciente_idade=pac_idade,
+                                    paciente_alergias=pac_alergias,
+                                    paciente_equipamentos=pac_equip,
+                                    contato_emergencia=contato_emerg,
+                                    plano_saude_ref=plano_ref,
+                                    paciente_foto_bytes=pac_foto_bytes,
+                                )
+                                st.session_state["familia_email_logado"] = fam_email.strip().lower()
+                                st.rerun()
     else:
         ft1, ft2 = st.columns([4, 1])
         with ft1:
-            st.success(f"🔒 Conectado como **`{st.session_state['familia_email_logado']}`**")
+            st.success(f"👨‍👩‍👧 Bem-vindo(a), **`{st.session_state['familia_email_logado']}`**")
         with ft2:
-            if st.button("Sair", width="stretch", key="btn_fam_logout"):
+            if st.button("Sair da Conta", width="stretch", key="btn_fam_logout"):
                 st.session_state["familia_email_logado"] = None
                 st.rerun()
 
@@ -817,7 +820,6 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     key="sol_ponto_priv",
                 )
 
-                # Ficha rápida do paciente + endereço com link Google Maps
                 end_completo_c = _formatar_endereco(sol_atual)
                 maps_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(end_completo_c)}"
                 with st.container(border=True):
