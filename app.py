@@ -840,20 +840,19 @@ Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus ce
 No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
             else:
                 # --- Dados Pix do Cuidador (editável pelo próprio profissional) ---
-                with st.expander("💳 Meus Dados de Recebimento (Chave Pix)", expanded=not bool((cuidador.get("chave_pix") or "").strip())):
+                with st.expander("💳 Meus Dados de Recebimento (Chave Pix)", expanded=not bool((cuidador_logado.get("chave_pix") or "").strip())):
                     op_tpix = ["CPF", "Celular", "E-mail", "Aleatória"]
-                    tpix_atual = cuidador.get("tipo_pix") or "CPF"
+                    tpix_atual = cuidador_logado.get("tipo_pix") or "CPF"
                     idx_tpix = op_tpix.index(tpix_atual) if tpix_atual in op_tpix else 0
                     px1, px2 = st.columns([1, 2])
                     with px1:
                         meu_tipo_pix = st.selectbox("Tipo de chave:", op_tpix, index=idx_tpix, key="cuid_meu_tpix")
                     with px2:
-                        minha_chave_pix = st.text_input("Sua Chave Pix:", value=cuidador.get("chave_pix") or "", placeholder="Digite sua chave para recebimento", key="cuid_minha_cpix")
+                        minha_chave_pix = st.text_input("Sua Chave Pix:", value=cuidador_logado.get("chave_pix") or "", placeholder="Digite sua chave para recebimento", key="cuid_minha_cpix")
                     if st.button("💾 Salvar Minha Chave Pix", key="btn_salvar_meu_pix"):
-                        atualizar_pix_cuidador(cuidador["id"], meu_tipo_pix, minha_chave_pix.strip())
-                        cuidador["tipo_pix"] = meu_tipo_pix
-                        cuidador["chave_pix"] = minha_chave_pix.strip()
-                        st.session_state["cuidador_logado"] = cuidador
+                        atualizar_pix_cuidador(cuidador_logado["id"], meu_tipo_pix, minha_chave_pix.strip())
+                        cuidador_logado["tipo_pix"] = meu_tipo_pix
+                        cuidador_logado["chave_pix"] = minha_chave_pix.strip()
                         st.success("Chave Pix salva com sucesso!")
                         st.rerun()
 
