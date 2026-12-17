@@ -88,6 +88,9 @@ def _garantir_colunas_pg(cur):
         ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
         ("link_pagamento", "TEXT DEFAULT ''"),
         ("regra_recebimento_cuidador", "TEXT DEFAULT 'Pós-plantão'"),
+        ("multa_alteracao_valor", "REAL DEFAULT 0.0"),
+        ("multa_reverter_cuidadores", "INTEGER DEFAULT 1"),
+        ("multa_motivo", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_solicitacoes:
         cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -132,6 +135,9 @@ def _garantir_colunas_sqlite(cur):
         ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
         ("link_pagamento", "TEXT DEFAULT ''"),
         ("regra_recebimento_cuidador", "TEXT DEFAULT 'Pós-plantão'"),
+        ("multa_alteracao_valor", "REAL DEFAULT 0.0"),
+        ("multa_reverter_cuidadores", "INTEGER DEFAULT 1"),
+        ("multa_motivo", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_s:
         if col not in cols_s:
@@ -236,6 +242,19 @@ def init_db():
             selfie_bytes {blob_t},
             observacao TEXT,
             data_hora TEXT
+        )
+    """)
+
+    cur.execute(f"""
+        CREATE TABLE IF NOT EXISTS ocorrencias_plantao (
+            id {pk},
+            solicitacao_id INTEGER,
+            cuidador_id INTEGER,
+            cuidador_nome TEXT,
+            tipo_ocorrencia TEXT,
+            ajuste_valor REAL DEFAULT 0.0,
+            justificativa TEXT,
+            criado_em TEXT
         )
     """)
 
@@ -871,5 +890,103 @@ def atualizar_regra_recebimento_solicitacao(solicitacao_id, regra_recebimento):
         f"UPDATE solicitacoes SET regra_recebimento_cuidador = {p} WHERE id = {p}",
         (regra_recebimento, solicitacao_id),
     )
+    conn.commit()
+    conn.close()
+
+
+def atualizar_escala_financeiro_admin(
+    solicitacao_id,
+    modalidade,
+    qtd_profissionais,
+    qtd_plantoes,
+    valor_total_cliente,
+    valor_repasse_total,
+    taxa_agencia_valor,
+    multa_alteracao_valor=0.0,
+    multa_reverter_cuidadores=1,
+    multa_motivo="",
+):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"""
+        UPDATE solicitacoes SET
+            modalidade = {p},
+            qtd_profissionais = {p},
+            qtd_plantoes = {p},
+            valor_total_cliente = {p},
+            valor_repasse_total = {p},
+            taxa_agencia_valor = {p},
+            multa_alteracao_valor = {p},
+            multa_reverter_cuidadores = {p},
+            multa_motivo = {p}
+        WHERE id = {p}
+    """, (
+        modalidade,
+        int(qtd_profissionais),
+        int(qtd_plantoes),
+        float(valor_total_cliente),
+        float(valor_repasse_total),
+        float(taxa_agencia_valor),
+        float(multa_alteracao_valor),
+        1 if multa_reverter_cuidadores else 0,
+        multa_motivo,
+        solicitacao_id,
+    ))
+    conn.commit()
+    conn.close()
+
+
+def registrar_ocorrencia_plantao(
+    solicitacao_id,
+    cuidador_id,
+    cuidador_nome,
+    tipo_ocorrencia,
+    ajuste_valor,
+    justificativa,
+):
+    p = _ph()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"""
+        INSERT INTO ocorrencias_plantao (
+            solicitacao_id, cuidador_id, cuidador_nome,
+            tipo_ocorrencia, ajuste_valor, justificativa, criado_em
+        ) VALUES ({', '.join([p]*7)})
+    """, (
+        solicitacao_id,
+        cuidador_id,
+        cuidador_nome,
+        tipo_ocorrencia,
+        float(ajuste_valor),
+        justificativa,
+        agora,
+    ))
+    conn.commit()
+    conn.close()
+
+
+def listar_ocorrencias_plantao(solicitacao_id=None):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    if solicitacao_id is not None:
+        cur.execute(
+            f"SELECT * FROM ocorrencias_plantao WHERE solicitacao_id = {p} ORDER BY id DESC",
+            (solicitacao_id,),
+        )
+    else:
+        cur.execute("SELECT * FROM ocorrencias_plantao ORDER BY id DESC")
+    rows = _rows_to_dicts(cur, cur.fetchall())
+    conn.close()
+    return rows
+
+
+def excluir_ocorrencia_plantao(ocorrencia_id):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"DELETE FROM ocorrencias_plantao WHERE id = {p}", (ocorrencia_id,))
     conn.commit()
     conn.close()
