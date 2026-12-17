@@ -36,6 +36,8 @@ from database import (
     atualizar_solicitacao_admin,
     excluir_solicitacao,
     excluir_registro_ponto,
+    atualizar_pix_cuidador,
+    atualizar_regra_recebimento_solicitacao,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -833,7 +835,25 @@ Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus ce
 
 No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
             else:
-                st.subheader("📅 Meus Turnos & Escalas Ativas")
+                # --- Dados Pix do Cuidador (editável pelo próprio profissional) ---
+                with st.expander("💳 Meus Dados de Recebimento (Chave Pix)", expanded=not bool((cuidador.get("chave_pix") or "").strip())):
+                    op_tpix = ["CPF", "Celular", "E-mail", "Aleatória"]
+                    tpix_atual = cuidador.get("tipo_pix") or "CPF"
+                    idx_tpix = op_tpix.index(tpix_atual) if tpix_atual in op_tpix else 0
+                    px1, px2 = st.columns([1, 2])
+                    with px1:
+                        meu_tipo_pix = st.selectbox("Tipo de chave:", op_tpix, index=idx_tpix, key="cuid_meu_tpix")
+                    with px2:
+                        minha_chave_pix = st.text_input("Sua Chave Pix:", value=cuidador.get("chave_pix") or "", placeholder="Digite sua chave para recebimento", key="cuid_minha_cpix")
+                    if st.button("💾 Salvar Minha Chave Pix", key="btn_salvar_meu_pix"):
+                        atualizar_pix_cuidador(cuidador["id"], meu_tipo_pix, minha_chave_pix.strip())
+                        cuidador["tipo_pix"] = meu_tipo_pix
+                        cuidador["chave_pix"] = minha_chave_pix.strip()
+                        st.session_state["cuidador_logado"] = cuidador
+                        st.success("Chave Pix salva com sucesso!")
+                        st.rerun()
+
+                st.subheader("📅 Minha Agenda / Cronograma de Plantões")
                 linhas_turnos = []
                 for mc in meus_contratos:
                     mod_txt = str(mc.get("modalidade") or "")
@@ -844,15 +864,47 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     else:
                         horario_prev = "07h00 – 19h00 (Diurno)"
                     end_fmt = _formatar_endereco(mc)
+                    regra_rec = mc.get("regra_recebimento_cuidador") or "Pós-plantão"
                     linhas_turnos.append({
                         "Contrato": f"#{mc['id']:04d}",
                         "Paciente": mc.get("paciente_nome") or "-",
                         "Início": mc.get("data_inicio") or "-",
                         "Horário Previsto": horario_prev,
+                        "Recebimento": regra_rec,
                         "Endereço": end_fmt,
                         "Status": mc.get("status_solicitacao") or "-",
                     })
-                st.dataframe(pd.DataFrame(linhas_turnos), width="stretch", hide_index=True)
+
+                modo_agenda = st.radio(
+                    "Visualizar como:",
+                    ["📆 Agenda (Cartões por Data)", "📋 Tabela Compacta"],
+                    horizontal=True,
+                    key="modo_vis_agenda_cuid",
+                )
+                if "Agenda" in modo_agenda:
+                    for mc in meus_contratos:
+                        mod_txt = str(mc.get("modalidade") or "")
+                        if "Noturno" in mod_txt:
+                            horario_prev = "19h00 – 07h00 (Noturno)"
+                        elif "24h" in mod_txt:
+                            horario_prev = "Revezamento 12x36 (07h/19h)"
+                        else:
+                            horario_prev = "07h00 – 19h00 (Diurno)"
+                        end_fmt = _formatar_endereco(mc)
+                        regra_rec = mc.get("regra_recebimento_cuidador") or "Pós-plantão"
+                        maps_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(end_fmt)}"
+                        with st.container(border=True):
+                            ag1, ag2 = st.columns([2.5, 1.3])
+                            with ag1:
+                                st.markdown(f"#### 🗓️ {mc.get('data_inicio') or 'A definir'} &nbsp;|&nbsp; `{horario_prev}`")
+                                st.write(f"**Paciente:** {mc.get('paciente_nome') or '-'} (Contrato #{mc['id']:04d})")
+                                st.write(f"**Endereço:** {end_fmt} — [Abrir no Google Maps]({maps_url})")
+                            with ag2:
+                                st.markdown(f"**Status:** `{mc.get('status_solicitacao') or '-'}`")
+                                st.markdown(f"**Recebimento:** `{regra_rec}`")
+                                st.caption(f"Modalidade: {mod_txt}")
+                else:
+                    st.dataframe(pd.DataFrame(linhas_turnos), width="stretch", hide_index=True)
 
                 st.subheader("📸 Check-in / Check-out Facial & Diário dos Meus Plantões")
                 sol_atual = st.selectbox(
@@ -1122,99 +1174,132 @@ with aba_backend:
             if not solicitacoes:
                 st.info("Nenhuma solicitação recebida ainda.")
             else:
-                for sol in solicitacoes:
-                    with st.container(border=True):
-                        s1, s2 = st.columns([2.2, 1.5])
-                        with s1:
-                            st.markdown(f"### Solicitação #{sol['id']:04d} — `{sol['status_solicitacao'].upper()}`")
-                            st.write(f"**Família:** {sol['familia_nome']} | **CPF:** {sol['familia_cpf']} | **WhatsApp:** {sol['familia_telefone']}")
-                            if sol.get("familia_email"):
-                                st.write(f"**E-mail (Login Família):** `{sol['familia_email']}` | **Emergência:** {sol.get('contato_emergencia') or '-'}")
-                            st.write(f"**Paciente:** {sol['paciente_nome']} ({sol.get('paciente_idade') or '-'})")
-                            foto_p_adm = _to_bytes(sol.get("paciente_foto_bytes"))
-                            if foto_p_adm:
-                                st.image(foto_p_adm, width=120, caption=sol["paciente_nome"])
-                            st.write(f"**Endereço:** {_formatar_endereco(sol)}")
-                            if sol.get("paciente_alergias"):
-                                st.warning(f"⚠️ **Alergias:** {sol['paciente_alergias']}")
-                            st.write(f"**Plano:** {sol['modalidade']} (Início: {sol['data_inicio']})")
-                            st.write(f"**Dimensionamento:** `{sol['qtd_profissionais']} cuidador(es)` | `{sol['qtd_plantoes']} plantões`")
-                            st.write(f"**Financeiro:** Cliente paga **R$ {sol['valor_total_cliente']:.2f}** | Repasse equipe: **R$ {sol['valor_repasse_total']:.2f}** | **Lucro Agência: R$ {sol['taxa_agencia_valor']:.2f}**")
-                            st.caption(f"Triagem: {sol['observacoes_triagem']}")
+                f_al1, f_al2 = st.columns([1.2, 2])
+                with f_al1:
+                    op_st_filtro = ["Todos", "Aguardando Alocação", "Equipe Alocada / Contrato Enviado", "Em Atendimento", "Concluído", "Cancelado"]
+                    filtro_st_sol = st.selectbox("Filtrar por status:", op_st_filtro, key="adm_filtro_st_sol")
+                with f_al2:
+                    busca_sol_txt = st.text_input("Buscar cliente, paciente, telefone ou endereço:", placeholder="Ex: Helena, Silva, Diadema...", key="adm_busca_sol").strip().lower()
 
-                        with s2:
-                            st.markdown("**Indicar Profissionais da Escala:**")
-                            ids_atuais = [int(x) for x in sol.get("cuidadores_alocados", "").split(",") if x.strip().isdigit() and int(x) in mapa_cuidadores]
-                            selecionados = st.multiselect(
-                                f"Escolha até {sol['qtd_profissionais']} profissional(is):",
-                                options=list(mapa_cuidadores.keys()),
-                                default=ids_atuais,
-                                format_func=lambda cid: mapa_cuidadores[cid],
-                                key=f"aloc_{sol['id']}",
-                            )
-                            opcoes_status = ["Aguardando Alocação", "Equipe Alocada / Contrato Enviado", "Em Atendimento", "Concluído", "Cancelado"]
-                            idx_st = opcoes_status.index(sol["status_solicitacao"]) if sol["status_solicitacao"] in opcoes_status else 0
-                            novo_st_sol = st.selectbox("Status do Contrato:", opcoes_status, index=idx_st, key=f"st_sol_{sol['id']}")
+                sols_filtradas = []
+                for _s in solicitacoes:
+                    if filtro_st_sol != "Todos" and (_s.get("status_solicitacao") or "") != filtro_st_sol:
+                        continue
+                    if busca_sol_txt:
+                        alvo = f"{_s.get('id','')} {_s.get('familia_nome','')} {_s.get('paciente_nome','')} {_s.get('familia_telefone','')} {_s.get('bairro_atendimento','')} {_s.get('cidade_atendimento','')}".lower()
+                        if busca_sol_txt not in alvo:
+                            continue
+                    sols_filtradas.append(_s)
 
-                            if st.button("💾 Salvar Alocação & Gerar Contrato PDF", key=f"btn_aloc_{sol['id']}", type="primary", width="stretch"):
-                                atualizar_alocacao_solicitacao(sol["id"], selecionados, novo_st_sol)
-                                eq_obj = obter_cuidadores_por_ids(",".join(str(i) for i in selecionados))
-                                sol_atualizada = dict(sol)
-                                sol_atualizada["cuidadores_alocados"] = ",".join(str(i) for i in selecionados)
-                                sol_atualizada["status_solicitacao"] = novo_st_sol
-                                pdf_bytes = gerar_contrato_agencia_pdf(sol_atualizada, eq_obj)
-                                st.session_state[f"pdf_sol_{sol['id']}"] = pdf_bytes
-                                st.success("Escala salva e contrato gerado!")
+                if not sols_filtradas:
+                    st.warning("Nenhum cliente/solicitação encontrado com esse filtro.")
+                else:
+                    sol_escolhida = st.selectbox(
+                        f"Selecione o Cliente / Solicitação ({len(sols_filtradas)} encontrado(s)):",
+                        options=sols_filtradas,
+                        format_func=lambda x: f"#{x['id']:04d} — {x.get('paciente_nome') or '-'} (Família: {x.get('familia_nome') or '-'}) | {x.get('status_solicitacao') or '-'}",
+                        key="adm_select_sol_unica",
+                    )
+                    if True:
+                        sol = sol_escolhida
+                        with st.container(border=True):
+                            s1, s2 = st.columns([2.2, 1.5])
+                            with s1:
+                                st.markdown(f"### Solicitação #{sol['id']:04d} — `{sol['status_solicitacao'].upper()}`")
+                                st.write(f"**Família:** {sol['familia_nome']} | **CPF:** {sol['familia_cpf']} | **WhatsApp:** {sol['familia_telefone']}")
+                                if sol.get("familia_email"):
+                                    st.write(f"**E-mail (Login Família):** `{sol['familia_email']}` | **Emergência:** {sol.get('contato_emergencia') or '-'}")
+                                st.write(f"**Paciente:** {sol['paciente_nome']} ({sol.get('paciente_idade') or '-'})")
+                                foto_p_adm = _to_bytes(sol.get("paciente_foto_bytes"))
+                                if foto_p_adm:
+                                    st.image(foto_p_adm, width=120, caption=sol["paciente_nome"])
+                                st.write(f"**Endereço:** {_formatar_endereco(sol)}")
+                                if sol.get("paciente_alergias"):
+                                    st.warning(f"⚠️ **Alergias:** {sol['paciente_alergias']}")
+                                st.write(f"**Plano:** {sol['modalidade']} (Início: {sol['data_inicio']})")
+                                st.write(f"**Dimensionamento:** `{sol['qtd_profissionais']} cuidador(es)` | `{sol['qtd_plantoes']} plantões`")
+                                st.write(f"**Financeiro:** Cliente paga **R$ {sol['valor_total_cliente']:.2f}** | Repasse equipe: **R$ {sol['valor_repasse_total']:.2f}** | **Lucro Agência: R$ {sol['taxa_agencia_valor']:.2f}**")
+                                st.caption(f"Triagem: {sol['observacoes_triagem']}")
 
-                            if f"pdf_sol_{sol['id']}" in st.session_state:
-                                st.download_button(
-                                    label=f"⬇️ Baixar Contrato #{sol['id']:04d} (PDF)",
-                                    data=st.session_state[f"pdf_sol_{sol['id']}"],
-                                    file_name=f"contrato_cuidabem_{sol['id']:04d}.pdf",
-                                    mime="application/pdf",
-                                    key=f"dl_pdf_sol_{sol['id']}",
-                                    width="stretch",
+                            with s2:
+                                st.markdown("**Indicar Profissionais da Escala:**")
+                                ids_atuais = [int(x) for x in sol.get("cuidadores_alocados", "").split(",") if x.strip().isdigit() and int(x) in mapa_cuidadores]
+                                selecionados = st.multiselect(
+                                    f"Escolha até {sol['qtd_profissionais']} profissional(is):",
+                                    options=list(mapa_cuidadores.keys()),
+                                    default=ids_atuais,
+                                    format_func=lambda cid: mapa_cuidadores[cid],
+                                    key=f"aloc_{sol['id']}",
                                 )
+                                opcoes_status = ["Aguardando Alocação", "Equipe Alocada / Contrato Enviado", "Em Atendimento", "Concluído", "Cancelado"]
+                                idx_st = opcoes_status.index(sol["status_solicitacao"]) if sol["status_solicitacao"] in opcoes_status else 0
+                                novo_st_sol = st.selectbox("Status do Contrato:", opcoes_status, index=idx_st, key=f"st_sol_{sol['id']}")
 
-                            with st.expander("✏️ Editar Dados / Pagamento ou 🗑️ Excluir"):
-                                ed_f_nome = st.text_input("Família:", value=sol.get("familia_nome") or "", key=f"ed_fn_{sol['id']}")
-                                ed_f_tel = st.text_input("WhatsApp:", value=sol.get("familia_telefone") or "", key=f"ed_ft_{sol['id']}")
-                                ed_p_nome = st.text_input("Paciente:", value=sol.get("paciente_nome") or "", key=f"ed_pn_{sol['id']}")
-                                ed_end_r = st.text_input("Endereço:", value=sol.get("endereco_atendimento") or "", key=f"ed_er_{sol['id']}")
-                                ed_bai_r = st.text_input("Bairro:", value=sol.get("bairro_atendimento") or "", key=f"ed_br_{sol['id']}")
-                                ed_cid_r = st.text_input("Cidade:", value=sol.get("cidade_atendimento") or "", key=f"ed_cr_{sol['id']}")
-                                ed_dt_ini = st.text_input("Data de Início:", value=sol.get("data_inicio") or "", key=f"ed_di_{sol['id']}")
+                                op_regra_rec = ["Pós-plantão", "Mensal (mês subsequente)"]
+                                regra_atual = sol.get("regra_recebimento_cuidador") or "Pós-plantão"
+                                idx_rr = op_regra_rec.index(regra_atual) if regra_atual in op_regra_rec else 0
+                                nova_regra_rec = st.selectbox("Recebimento do Cuidador:", op_regra_rec, index=idx_rr, key=f"rr_sol_{sol['id']}")
 
-                                op_fpag = ["Pix", "Cartão (Link)", "Boleto", "Transferência"]
-                                fpag_atual = sol.get("forma_pagamento") or "Pix"
-                                idx_fp = op_fpag.index(fpag_atual) if fpag_atual in op_fpag else 0
-                                ed_fpag = st.selectbox("Forma de Pagamento:", op_fpag, index=idx_fp, key=f"ed_fp_{sol['id']}")
+                                if st.button("💾 Salvar Alocação & Gerar Contrato PDF", key=f"btn_aloc_{sol['id']}", type="primary", width="stretch"):
+                                    atualizar_alocacao_solicitacao(sol["id"], selecionados, novo_st_sol)
+                                    atualizar_regra_recebimento_solicitacao(sol["id"], nova_regra_rec)
+                                    eq_obj = obter_cuidadores_por_ids(",".join(str(i) for i in selecionados))
+                                    sol_atualizada = dict(sol)
+                                    sol_atualizada["cuidadores_alocados"] = ",".join(str(i) for i in selecionados)
+                                    sol_atualizada["status_solicitacao"] = novo_st_sol
+                                    pdf_bytes = gerar_contrato_agencia_pdf(sol_atualizada, eq_obj)
+                                    st.session_state[f"pdf_sol_{sol['id']}"] = pdf_bytes
+                                    st.success("Escala salva e contrato gerado!")
 
-                                op_stpag = ["Aguardando Pagamento", "Pago", "Parcelado / Parcial", "Cancelado"]
-                                spag_atual = sol.get("status_pagamento") or "Aguardando Pagamento"
-                                idx_sp = op_stpag.index(spag_atual) if spag_atual in op_stpag else 0
-                                ed_stpag = st.selectbox("Status do Pagamento:", op_stpag, index=idx_sp, key=f"ed_sp_{sol['id']}")
+                                if f"pdf_sol_{sol['id']}" in st.session_state:
+                                    st.download_button(
+                                        label=f"⬇️ Baixar Contrato #{sol['id']:04d} (PDF)",
+                                        data=st.session_state[f"pdf_sol_{sol['id']}"],
+                                        file_name=f"contrato_cuidabem_{sol['id']:04d}.pdf",
+                                        mime="application/pdf",
+                                        key=f"dl_pdf_sol_{sol['id']}",
+                                        width="stretch",
+                                    )
 
-                                ed_lnk = st.text_input("Link de Pagamento (opcional):", value=sol.get("link_pagamento") or "", key=f"ed_lk_{sol['id']}")
+                                with st.expander("✏️ Editar Dados / Pagamento ou 🗑️ Excluir"):
+                                    ed_f_nome = st.text_input("Família:", value=sol.get("familia_nome") or "", key=f"ed_fn_{sol['id']}")
+                                    ed_f_tel = st.text_input("WhatsApp:", value=sol.get("familia_telefone") or "", key=f"ed_ft_{sol['id']}")
+                                    ed_p_nome = st.text_input("Paciente:", value=sol.get("paciente_nome") or "", key=f"ed_pn_{sol['id']}")
+                                    ed_end_r = st.text_input("Endereço:", value=sol.get("endereco_atendimento") or "", key=f"ed_er_{sol['id']}")
+                                    ed_bai_r = st.text_input("Bairro:", value=sol.get("bairro_atendimento") or "", key=f"ed_br_{sol['id']}")
+                                    ed_cid_r = st.text_input("Cidade:", value=sol.get("cidade_atendimento") or "", key=f"ed_cr_{sol['id']}")
+                                    ed_dt_ini = st.text_input("Data de Início:", value=sol.get("data_inicio") or "", key=f"ed_di_{sol['id']}")
 
-                                c_ed_a, c_ed_b = st.columns(2)
-                                with c_ed_a:
-                                    if st.button("💾 Salvar Edição", key=f"btn_ed_sol_{sol['id']}", width="stretch"):
-                                        atualizar_solicitacao_admin(
-                                            sol["id"], ed_f_nome, ed_f_tel, ed_p_nome,
-                                            ed_end_r, ed_bai_r, ed_cid_r, ed_dt_ini,
-                                            novo_st_sol, ed_fpag, ed_stpag, ed_lnk,
-                                        )
-                                        st.success("Contrato atualizado!")
-                                        st.rerun()
-                                with c_ed_b:
-                                    conf_del = st.checkbox("Confirmar exclusão", key=f"chk_del_sol_{sol['id']}")
-                                    if st.button("🗑️ Excluir Contrato", key=f"btn_del_sol_{sol['id']}", width="stretch"):
-                                        if conf_del:
-                                            excluir_solicitacao(sol["id"])
+                                    op_fpag = ["Pix", "Cartão (Link)", "Boleto", "Transferência"]
+                                    fpag_atual = sol.get("forma_pagamento") or "Pix"
+                                    idx_fp = op_fpag.index(fpag_atual) if fpag_atual in op_fpag else 0
+                                    ed_fpag = st.selectbox("Forma de Pagamento:", op_fpag, index=idx_fp, key=f"ed_fp_{sol['id']}")
+
+                                    op_stpag = ["Aguardando Pagamento", "Pago", "Parcelado / Parcial", "Cancelado"]
+                                    spag_atual = sol.get("status_pagamento") or "Aguardando Pagamento"
+                                    idx_sp = op_stpag.index(spag_atual) if spag_atual in op_stpag else 0
+                                    ed_stpag = st.selectbox("Status do Pagamento:", op_stpag, index=idx_sp, key=f"ed_sp_{sol['id']}")
+
+                                    ed_lnk = st.text_input("Link de Pagamento (opcional):", value=sol.get("link_pagamento") or "", key=f"ed_lk_{sol['id']}")
+
+                                    c_ed_a, c_ed_b = st.columns(2)
+                                    with c_ed_a:
+                                        if st.button("💾 Salvar Edição", key=f"btn_ed_sol_{sol['id']}", width="stretch"):
+                                            atualizar_solicitacao_admin(
+                                                sol["id"], ed_f_nome, ed_f_tel, ed_p_nome,
+                                                ed_end_r, ed_bai_r, ed_cid_r, ed_dt_ini,
+                                                novo_st_sol, ed_fpag, ed_stpag, ed_lnk,
+                                            )
+                                            st.success("Contrato atualizado!")
                                             st.rerun()
-                                        else:
-                                            st.warning("Marque 'Confirmar exclusão' primeiro.")
+                                    with c_ed_b:
+                                        conf_del = st.checkbox("Confirmar exclusão", key=f"chk_del_sol_{sol['id']}")
+                                        if st.button("🗑️ Excluir Contrato", key=f"btn_del_sol_{sol['id']}", width="stretch"):
+                                            if conf_del:
+                                                excluir_solicitacao(sol["id"])
+                                                st.rerun()
+                                            else:
+                                                st.warning("Marque 'Confirmar exclusão' primeiro.")
 
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
@@ -1224,37 +1309,71 @@ with aba_backend:
             if not pontos_lista:
                 st.info("Nenhum registro de check-in/check-out facial realizado ainda.")
             else:
-                for pt in pontos_lista:
-                    with st.container(border=True):
-                        b_col1, b_col2, b_col3 = st.columns([1, 1, 2.5])
-                        with b_col1:
-                            st.caption("Foto Oficial (Cadastro)")
-                            foto_cad = _to_bytes(pt.get("foto_cadastro"))
-                            if foto_cad:
-                                st.image(foto_cad, width="stretch")
-                            else:
-                                st.info("Sem foto base no cadastro")
-                        with b_col2:
-                            st.caption("Selfie ao Vivo (Plantão)")
-                            selfie_raw = _to_bytes(pt.get("selfie_bytes"))
-                            if selfie_raw:
-                                st.image(selfie_raw, width="stretch")
-                            else:
-                                st.warning("Sem selfie")
-                        with b_col3:
-                            st.markdown(f"#### {pt['tipo_registro']} — {pt.get('cuidador_nome', 'Profissional')}")
-                            st.write(f"**Contrato:** #{pt['solicitacao_id']:04d} | **Paciente:** {pt.get('paciente_nome', '-')}")
-                            st.write(f"🕒 **Data/Hora:** `{pt['data_hora']}`")
-                            st.write(f"📍 **Localização GPS:** `{pt.get('localizacao_gps', '-')}`")
-                            st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
-                            if st.button("🗑️ Excluir Registro", key=f"del_pt_{pt['id']}"):
-                                excluir_registro_ponto(pt["id"])
-                                st.rerun()
+                busca_bio = st.text_input("Buscar registro por cuidador ou paciente:", placeholder="Ex: Mariana, Helena...", key="adm_busca_bio").strip().lower()
+                pts_filtrados = [
+                    _pt for _pt in pontos_lista
+                    if not busca_bio or busca_bio in f"{_pt.get('cuidador_nome','')} {_pt.get('paciente_nome','')} {_pt.get('tipo_registro','')} {_pt.get('data_hora','')}".lower()
+                ]
+                if not pts_filtrados:
+                    st.warning("Nenhum registro encontrado com essa busca.")
+                else:
+                    pt_escolhido = st.selectbox(
+                        f"Selecione o registro de ponto ({len(pts_filtrados)} encontrado(s)):",
+                        options=pts_filtrados,
+                        format_func=lambda x: f"#{x['id']} — {x.get('tipo_registro','')} | {x.get('cuidador_nome','-')} → {x.get('paciente_nome','-')} ({x.get('data_hora','')})",
+                        key="adm_select_bio_unico",
+                    )
+                    if True:
+                        pt = pt_escolhido
+                        with st.container(border=True):
+                            b_col1, b_col2, b_col3 = st.columns([1, 1, 2.5])
+                            with b_col1:
+                                st.caption("Foto Oficial (Cadastro)")
+                                foto_cad = _to_bytes(pt.get("foto_cadastro"))
+                                if foto_cad:
+                                    st.image(foto_cad, width="stretch")
+                                else:
+                                    st.info("Sem foto base no cadastro")
+                            with b_col2:
+                                st.caption("Selfie ao Vivo (Plantão)")
+                                selfie_raw = _to_bytes(pt.get("selfie_bytes"))
+                                if selfie_raw:
+                                    st.image(selfie_raw, width="stretch")
+                                else:
+                                    st.warning("Sem selfie")
+                            with b_col3:
+                                st.markdown(f"#### {pt['tipo_registro']} — {pt.get('cuidador_nome', 'Profissional')}")
+                                st.write(f"**Contrato:** #{pt['solicitacao_id']:04d} | **Paciente:** {pt.get('paciente_nome', '-')}")
+                                st.write(f"🕒 **Data/Hora:** `{pt['data_hora']}`")
+                                st.write(f"📍 **Localização GPS:** `{pt.get('localizacao_gps', '-')}`")
+                                st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
+                                if st.button("🗑️ Excluir Registro", key=f"del_pt_{pt['id']}"):
+                                    excluir_registro_ponto(pt["id"])
+                                    st.rerun()
 
         with sub_prof:
             st.markdown("#### Dossiê Completo, Documentos Individuais e Edição")
-            filtro_st = st.selectbox("Filtrar por status:", ["todos", "pendente", "aprovado", "recusado"])
-            lista_prof = listar_cuidadores(status=filtro_st)
+            fp1, fp2 = st.columns([1.2, 2])
+            with fp1:
+                filtro_st = st.selectbox("Filtrar por status:", ["todos", "pendente", "aprovado", "recusado"], key="adm_filtro_st_prof")
+            with fp2:
+                busca_prof_txt = st.text_input("Buscar cuidador por nome, CPF, cidade ou categoria:", placeholder="Ex: Mariana, Enfermeiro...", key="adm_busca_prof").strip().lower()
+            lista_prof_raw = listar_cuidadores(status=filtro_st)
+            lista_prof_filt = [
+                _p for _p in lista_prof_raw
+                if not busca_prof_txt or busca_prof_txt in f"{_p.get('nome','')} {_p.get('cpf','')} {_p.get('cidade','')} {_p.get('bairro','')} {_p.get('categoria_profissional','')}".lower()
+            ]
+            if not lista_prof_filt:
+                st.warning("Nenhum profissional encontrado com esse filtro.")
+                lista_prof = []
+            else:
+                prof_escolhido = st.selectbox(
+                    f"Selecione o Profissional ({len(lista_prof_filt)} encontrado(s)):",
+                    options=lista_prof_filt,
+                    format_func=lambda x: f"#{x['id']} — {x.get('nome','-')} | {x.get('categoria_profissional','Cuidador')} ({(x.get('status') or '').upper()})",
+                    key="adm_select_prof_unico",
+                )
+                lista_prof = [prof_escolhido]
 
             for p in lista_prof:
                 with st.container(border=True):
@@ -1303,6 +1422,18 @@ with aba_backend:
                             ed_cat = st.selectbox("Categoria Profissional:", OPCOES_CATEGORIA, index=idx_cat, key=f"ed_cat_{p['id']}")
                         with ecat2:
                             ed_coren = st.text_input("COREN (se Enfermagem):", value=p.get("coren_numero") or "", key=f"ed_coren_{p['id']}")
+                        epx1, epx2 = st.columns([1, 2])
+                        op_tpix_adm = ["CPF", "Celular", "E-mail", "Aleatória"]
+                        tp_adm_at = p.get("tipo_pix") or "CPF"
+                        idx_tpa = op_tpix_adm.index(tp_adm_at) if tp_adm_at in op_tpix_adm else 0
+                        with epx1:
+                            ed_tpix_adm = st.selectbox("Tipo Pix:", op_tpix_adm, index=idx_tpa, key=f"ed_tpix_{p['id']}")
+                        with epx2:
+                            ed_cpix_adm = st.text_input("Chave Pix do Profissional:", value=p.get("chave_pix") or "", key=f"ed_cpix_{p['id']}")
+                        if st.button("💳 Atualizar Pix do Profissional", key=f"btn_pix_adm_{p['id']}"):
+                            atualizar_pix_cuidador(p["id"], ed_tpix_adm, ed_cpix_adm.strip())
+                            st.success("Chave Pix atualizada!")
+                            st.rerun()
 
                         ed_esp = st.text_input("Especialidades:", value=p["especialidades"], key=f"ed_esp_{p['id']}")
                         ed_cur = st.text_input("Formação:", value=p["curso_info"], key=f"ed_cur_{p['id']}")

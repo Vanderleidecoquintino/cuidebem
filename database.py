@@ -87,6 +87,7 @@ def _garantir_colunas_pg(cur):
         ("forma_pagamento", "TEXT DEFAULT 'Pix'"),
         ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
         ("link_pagamento", "TEXT DEFAULT ''"),
+        ("regra_recebimento_cuidador", "TEXT DEFAULT 'Pós-plantão'"),
     ]
     for col, tipo in novas_solicitacoes:
         cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -94,6 +95,8 @@ def _garantir_colunas_pg(cur):
     novas_cuidadores = [
         ("categoria_profissional", "TEXT DEFAULT 'Cuidador (CBO 5162-10)'"),
         ("coren_numero", "TEXT DEFAULT ''"),
+        ("tipo_pix", "TEXT DEFAULT 'CPF'"),
+        ("chave_pix", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_cuidadores:
         cur.execute(f"ALTER TABLE cuidadores ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -105,6 +108,10 @@ def _garantir_colunas_sqlite(cur):
         cur.execute("ALTER TABLE cuidadores ADD COLUMN categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)'")
     if "coren_numero" not in cols_c:
         cur.execute("ALTER TABLE cuidadores ADD COLUMN coren_numero TEXT DEFAULT ''")
+    if "tipo_pix" not in cols_c:
+        cur.execute("ALTER TABLE cuidadores ADD COLUMN tipo_pix TEXT DEFAULT 'CPF'")
+    if "chave_pix" not in cols_c:
+        cur.execute("ALTER TABLE cuidadores ADD COLUMN chave_pix TEXT DEFAULT ''")
 
     cols_s = [r[1] for r in cur.execute("PRAGMA table_info(solicitacoes)").fetchall()]
     novas_s = [
@@ -124,6 +131,7 @@ def _garantir_colunas_sqlite(cur):
         ("forma_pagamento", "TEXT DEFAULT 'Pix'"),
         ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
         ("link_pagamento", "TEXT DEFAULT ''"),
+        ("regra_recebimento_cuidador", "TEXT DEFAULT 'Pós-plantão'"),
     ]
     for col, tipo in novas_s:
         if col not in cols_s:
@@ -161,6 +169,8 @@ def init_db():
             bio TEXT,
             categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)',
             coren_numero TEXT DEFAULT '',
+            tipo_pix TEXT DEFAULT 'CPF',
+            chave_pix TEXT DEFAULT '',
             foto_bytes {blob_t},
             doc_rg_bytes {blob_t},
             doc_rg_nome TEXT,
@@ -837,5 +847,29 @@ def excluir_registro_ponto(registro_id):
     conn = _get_conn()
     cur = conn.cursor()
     cur.execute(f"DELETE FROM registros_ponto WHERE id = {p}", (registro_id,))
+    conn.commit()
+    conn.close()
+
+
+def atualizar_pix_cuidador(cuidador_id, tipo_pix, chave_pix):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"UPDATE cuidadores SET tipo_pix = {p}, chave_pix = {p} WHERE id = {p}",
+        (tipo_pix, chave_pix, cuidador_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def atualizar_regra_recebimento_solicitacao(solicitacao_id, regra_recebimento):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"UPDATE solicitacoes SET regra_recebimento_cuidador = {p} WHERE id = {p}",
+        (regra_recebimento, solicitacao_id),
+    )
     conn.commit()
     conn.close()
