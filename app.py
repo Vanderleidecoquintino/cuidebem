@@ -38,6 +38,10 @@ from database import (
     excluir_registro_ponto,
     atualizar_pix_cuidador,
     atualizar_regra_recebimento_solicitacao,
+    atualizar_escala_financeiro_admin,
+    registrar_ocorrencia_plantao,
+    listar_ocorrencias_plantao,
+    excluir_ocorrencia_plantao,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -1219,6 +1223,11 @@ with aba_backend:
                                 st.write(f"**Plano:** {sol['modalidade']} (Início: {sol['data_inicio']})")
                                 st.write(f"**Dimensionamento:** `{sol['qtd_profissionais']} cuidador(es)` | `{sol['qtd_plantoes']} plantões`")
                                 st.write(f"**Financeiro:** Cliente paga **R$ {sol['valor_total_cliente']:.2f}** | Repasse equipe: **R$ {sol['valor_repasse_total']:.2f}** | **Lucro Agência: R$ {sol['taxa_agencia_valor']:.2f}**")
+                                multa_v = float(sol.get("multa_alteracao_valor") or 0.0)
+                                if multa_v > 0:
+                                    rev_txt = "revertida aos cuidadores alocados" if sol.get("multa_reverter_cuidadores", 1) else "retida pela agência"
+                                    mot_txt = f" — Motivo: {sol.get('multa_motivo')}" if sol.get("multa_motivo") else ""
+                                    st.warning(f"💸 **Taxa/Multa por Alteração de Escala:** R$ {multa_v:.2f} ({rev_txt}){mot_txt}")
                                 st.caption(f"Triagem: {sol['observacoes_triagem']}")
 
                             with s2:
@@ -1300,6 +1309,84 @@ with aba_backend:
                                                 st.rerun()
                                             else:
                                                 st.warning("Marque 'Confirmar exclusão' primeiro.")
+
+                                with st.expander("⚙️ Alterar Escala, Multas & Ocorrências (Falta / Dobragem)"):
+                                    st.markdown("**1. Editar Escala & Valores do Contrato**")
+                                    ed_mod = st.text_input("Plano / Modalidade:", value=sol.get("modalidade") or "", key=f"ed_mod_{sol['id']}")
+                                    esc1, esc2 = st.columns(2)
+                                    with esc1:
+                                        ed_qprof = st.number_input("Qtd. Cuidadores:", min_value=1, max_value=20, value=int(sol.get("qtd_profissionais") or 1), key=f"ed_qp_{sol['id']}")
+                                    with esc2:
+                                        ed_qplan = st.number_input("Qtd. Plantões:", min_value=1, max_value=200, value=int(sol.get("qtd_plantoes") or 1), key=f"ed_qpl_{sol['id']}")
+
+                                    ef1, ef2, ef3 = st.columns(3)
+                                    with ef1:
+                                        ed_vcli = st.number_input("Cliente paga (R$):", min_value=0.0, value=float(sol.get("valor_total_cliente") or 0.0), step=10.0, key=f"ed_vc_{sol['id']}")
+                                    with ef2:
+                                        ed_vrep = st.number_input("Repasse equipe (R$):", min_value=0.0, value=float(sol.get("valor_repasse_total") or 0.0), step=10.0, key=f"ed_vr_{sol['id']}")
+                                    with ef3:
+                                        ed_vtax = st.number_input("Lucro Agência (R$):", min_value=0.0, value=float(sol.get("taxa_agencia_valor") or 0.0), step=10.0, key=f"ed_vt_{sol['id']}")
+
+                                    st.markdown("**2. Taxa / Multa por Alteração de Escala (Cliente)**")
+                                    em1, em2 = st.columns(2)
+                                    with em1:
+                                        ed_multa_val = st.number_input("Valor da multa/taxa (R$):", min_value=0.0, value=float(sol.get("multa_alteracao_valor") or 0.0), step=10.0, key=f"ed_mv_{sol['id']}")
+                                    with em2:
+                                        ed_multa_rev = st.checkbox("Reverter aos cuidadores alocados", value=bool(sol.get("multa_reverter_cuidadores", 1)), key=f"ed_mr_{sol['id']}")
+                                    ed_multa_mot = st.text_input("Motivo da alteração/multa:", value=sol.get("multa_motivo") or "", placeholder="Ex: Cliente cancelou plantão com menos de 24h", key=f"ed_mm_{sol['id']}")
+
+                                    if st.button("💾 Salvar Escala & Multa", key=f"btn_sv_esc_{sol['id']}", type="primary", width="stretch"):
+                                        atualizar_escala_financeiro_admin(
+                                            sol["id"], ed_mod, ed_qprof, ed_qplan,
+                                            ed_vcli, ed_vrep, ed_vtax,
+                                            ed_multa_val, ed_multa_rev, ed_multa_mot.strip(),
+                                        )
+                                        st.success("Escala, valores e multa atualizados!")
+                                        st.rerun()
+
+                                    st.divider()
+                                    st.markdown("**3. Ocorrência de Plantão (Falta / Atraso / Dobragem)**")
+                                    op_cuid_oc = [(c["id"], c["nome"]) for c in cuidadores_disponiveis]
+                                    if op_cuid_oc:
+                                        oc_cuid_sel = st.selectbox(
+                                            "Profissional envolvido:",
+                                            options=op_cuid_oc,
+                                            format_func=lambda x: x[1],
+                                            key=f"oc_cuid_{sol['id']}",
+                                        )
+                                        oc_tipo = st.selectbox(
+                                            "Tipo de ocorrência:",
+                                            [
+                                                "Falta sem justificativa (Não recebe o plantão)",
+                                                "Falta justificada",
+                                                "Dobragem por falta do colega (Bônus / Hora extra)",
+                                                "Atraso / Cobertura parcial",
+                                            ],
+                                            key=f"oc_tipo_{sol['id']}",
+                                        )
+                                        oc_ajuste = st.number_input("Ajuste financeiro (R$ — negativo p/ desconto, positivo p/ bônus):", value=0.0, step=10.0, key=f"oc_aj_{sol['id']}")
+                                        oc_just = st.text_input("Justificativa / Observação:", placeholder="Ex: Ninguém veio render, ficou 4h extras até backup chegar", key=f"oc_ju_{sol['id']}")
+                                        if st.button("📌 Registrar Ocorrência", key=f"btn_oc_{sol['id']}", width="stretch"):
+                                            registrar_ocorrencia_plantao(
+                                                sol["id"], oc_cuid_sel[0], oc_cuid_sel[1],
+                                                oc_tipo, oc_ajuste, oc_just.strip(),
+                                            )
+                                            st.success("Ocorrência registrada!")
+                                            st.rerun()
+
+                                    ocs_lista = listar_ocorrencias_plantao(sol["id"])
+                                    if ocs_lista:
+                                        st.caption("Ocorrências registradas neste contrato:")
+                                        for oc in ocs_lista:
+                                            oc_c1, oc_c2 = st.columns([4, 1])
+                                            with oc_c1:
+                                                st.write(f"• **{oc['cuidador_nome']}** — `{oc['tipo_ocorrencia']}` | Ajuste: **R$ {float(oc.get('ajuste_valor') or 0):.2f}** ({oc.get('criado_em','')})")
+                                                if oc.get("justificativa"):
+                                                    st.caption(f"  _{oc['justificativa']}_")
+                                            with oc_c2:
+                                                if st.button("🗑️", key=f"del_oc_{oc['id']}"):
+                                                    excluir_ocorrencia_plantao(oc["id"])
+                                                    st.rerun()
 
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
