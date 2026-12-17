@@ -84,6 +84,9 @@ def _garantir_colunas_pg(cur):
         ("contato_emergencia", "TEXT DEFAULT ''"),
         ("plano_saude_ref", "TEXT DEFAULT ''"),
         ("paciente_foto_bytes", "BYTEA"),
+        ("forma_pagamento", "TEXT DEFAULT 'Pix'"),
+        ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
+        ("link_pagamento", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_solicitacoes:
         cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -118,6 +121,9 @@ def _garantir_colunas_sqlite(cur):
         ("contato_emergencia", "TEXT DEFAULT ''"),
         ("plano_saude_ref", "TEXT DEFAULT ''"),
         ("paciente_foto_bytes", "BLOB"),
+        ("forma_pagamento", "TEXT DEFAULT 'Pix'"),
+        ("status_pagamento", "TEXT DEFAULT 'Aguardando Pagamento'"),
+        ("link_pagamento", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_s:
         if col not in cols_s:
@@ -248,6 +254,9 @@ def init_db():
         "whatsapp_suporte": "(11) 99999-9999",
         "valor_base_plantao_12h": "170",
         "taxa_administracao": "25",
+        "quem_somos": "A CuidaBem nasceu com o propósito de oferecer cuidado domiciliar humanizado, seguro e transparente. Nossa seleção e acompanhamento operacional são conduzidos por profissionais com vivência prática na área do cuidado e enfermagem, garantindo triagem documental rigorosa, check-in facial com GPS e suporte próximo às famílias.",
+        "chave_pix": "contato@cuidabem.com.br",
+        "titular_pix": "CuidaBem Gestão de Cuidadores",
     }
     p = _ph()
     for k, v in defaults.items():
@@ -761,3 +770,72 @@ def listar_relatorio_turnos():
             "localizacao_gps": r.get("localizacao_gps") or "-",
         })
     return linhas
+
+
+def atualizar_solicitacao_admin(
+    solicitacao_id,
+    familia_nome,
+    familia_telefone,
+    paciente_nome,
+    endereco_atendimento,
+    bairro_atendimento,
+    cidade_atendimento,
+    data_inicio,
+    status_solicitacao,
+    forma_pagamento,
+    status_pagamento,
+    link_pagamento,
+):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"""
+        UPDATE solicitacoes SET
+            familia_nome = {p},
+            familia_telefone = {p},
+            paciente_nome = {p},
+            endereco_atendimento = {p},
+            bairro_atendimento = {p},
+            cidade_atendimento = {p},
+            data_inicio = {p},
+            status_solicitacao = {p},
+            forma_pagamento = {p},
+            status_pagamento = {p},
+            link_pagamento = {p}
+        WHERE id = {p}
+    """, (
+        familia_nome,
+        familia_telefone,
+        paciente_nome,
+        endereco_atendimento,
+        bairro_atendimento,
+        cidade_atendimento,
+        data_inicio,
+        status_solicitacao,
+        forma_pagamento,
+        status_pagamento,
+        link_pagamento,
+        solicitacao_id,
+    ))
+    conn.commit()
+    conn.close()
+
+
+def excluir_solicitacao(solicitacao_id):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"DELETE FROM registros_ponto WHERE solicitacao_id = {p}", (solicitacao_id,))
+    cur.execute(f"DELETE FROM diario_plantao WHERE solicitacao_id = {p}", (solicitacao_id,))
+    cur.execute(f"DELETE FROM solicitacoes WHERE id = {p}", (solicitacao_id,))
+    conn.commit()
+    conn.close()
+
+
+def excluir_registro_ponto(registro_id):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"DELETE FROM registros_ponto WHERE id = {p}", (registro_id,))
+    conn.commit()
+    conn.close()

@@ -33,6 +33,9 @@ from database import (
     registrar_evento_diario,
     listar_relatorio_escalas,
     listar_relatorio_turnos,
+    atualizar_solicitacao_admin,
+    excluir_solicitacao,
+    excluir_registro_ponto,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -331,6 +334,11 @@ with aba_inicio:
         """, unsafe_allow_html=True)
 
     st.divider()
+    with st.container(border=True):
+        st.markdown("### 💙 Quem Somos")
+        st.write(cfg.get("quem_somos", "A CuidaBem oferece cuidado domiciliar humanizado, seguro e gerenciado."))
+
+    st.divider()
     st.subheader("👥 Conheça Parte do Nosso Corpo Técnico de Cuidadores Verificados")
     st.caption("A alocação dos profissionais disponíveis para a sua região é realizada pela nossa coordenação após a solicitação de atendimento.")
 
@@ -606,6 +614,17 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                     if sol_sel.get("paciente_equipamentos"):
                         st.write(f"**Equipamentos:** {sol_sel['paciente_equipamentos']}")
 
+            # Bloco de pagamento da família
+            st_pag = sol_sel.get("status_pagamento") or "Aguardando Pagamento"
+            f_pag = sol_sel.get("forma_pagamento") or "Pix"
+            lnk_pag = (sol_sel.get("link_pagamento") or "").strip()
+            with st.container(border=True):
+                st.markdown(f"**💳 Pagamento:** `{f_pag}` — Status: **`{st_pag}`** | Valor Total: **R$ {float(sol_sel.get('valor_total_cliente') or 0):.2f}**")
+                if f_pag == "Pix" and cfg.get("chave_pix"):
+                    st.caption(f"Chave Pix: **`{cfg['chave_pix']}`** ({cfg.get('titular_pix', 'CuidaBem')})")
+                if lnk_pag:
+                    st.markdown(f"[🔗 Abrir Link de Pagamento]({lnk_pag})")
+
             escalados = obter_cuidadores_por_ids(sol_sel.get("cuidadores_alocados", ""))
             if escalados:
                 nomes_eq = ", ".join(c["nome"] for c in escalados)
@@ -814,6 +833,27 @@ Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus ce
 
 No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
             else:
+                st.subheader("📅 Meus Turnos & Escalas Ativas")
+                linhas_turnos = []
+                for mc in meus_contratos:
+                    mod_txt = str(mc.get("modalidade") or "")
+                    if "Noturno" in mod_txt:
+                        horario_prev = "19h00 – 07h00 (Noturno)"
+                    elif "24h" in mod_txt:
+                        horario_prev = "Revezamento 12x36 (07h/19h)"
+                    else:
+                        horario_prev = "07h00 – 19h00 (Diurno)"
+                    end_fmt = _formatar_endereco(mc)
+                    linhas_turnos.append({
+                        "Contrato": f"#{mc['id']:04d}",
+                        "Paciente": mc.get("paciente_nome") or "-",
+                        "Início": mc.get("data_inicio") or "-",
+                        "Horário Previsto": horario_prev,
+                        "Endereço": end_fmt,
+                        "Status": mc.get("status_solicitacao") or "-",
+                    })
+                st.dataframe(pd.DataFrame(linhas_turnos), width="stretch", hide_index=True)
+
                 st.subheader("📸 Check-in / Check-out Facial & Diário dos Meus Plantões")
                 sol_atual = st.selectbox(
                     "Selecione seu atendimento escalado:",
@@ -1136,6 +1176,46 @@ with aba_backend:
                                     width="stretch",
                                 )
 
+                            with st.expander("✏️ Editar Dados / Pagamento ou 🗑️ Excluir"):
+                                ed_f_nome = st.text_input("Família:", value=sol.get("familia_nome") or "", key=f"ed_fn_{sol['id']}")
+                                ed_f_tel = st.text_input("WhatsApp:", value=sol.get("familia_telefone") or "", key=f"ed_ft_{sol['id']}")
+                                ed_p_nome = st.text_input("Paciente:", value=sol.get("paciente_nome") or "", key=f"ed_pn_{sol['id']}")
+                                ed_end_r = st.text_input("Endereço:", value=sol.get("endereco_atendimento") or "", key=f"ed_er_{sol['id']}")
+                                ed_bai_r = st.text_input("Bairro:", value=sol.get("bairro_atendimento") or "", key=f"ed_br_{sol['id']}")
+                                ed_cid_r = st.text_input("Cidade:", value=sol.get("cidade_atendimento") or "", key=f"ed_cr_{sol['id']}")
+                                ed_dt_ini = st.text_input("Data de Início:", value=sol.get("data_inicio") or "", key=f"ed_di_{sol['id']}")
+
+                                op_fpag = ["Pix", "Cartão (Link)", "Boleto", "Transferência"]
+                                fpag_atual = sol.get("forma_pagamento") or "Pix"
+                                idx_fp = op_fpag.index(fpag_atual) if fpag_atual in op_fpag else 0
+                                ed_fpag = st.selectbox("Forma de Pagamento:", op_fpag, index=idx_fp, key=f"ed_fp_{sol['id']}")
+
+                                op_stpag = ["Aguardando Pagamento", "Pago", "Parcelado / Parcial", "Cancelado"]
+                                spag_atual = sol.get("status_pagamento") or "Aguardando Pagamento"
+                                idx_sp = op_stpag.index(spag_atual) if spag_atual in op_stpag else 0
+                                ed_stpag = st.selectbox("Status do Pagamento:", op_stpag, index=idx_sp, key=f"ed_sp_{sol['id']}")
+
+                                ed_lnk = st.text_input("Link de Pagamento (opcional):", value=sol.get("link_pagamento") or "", key=f"ed_lk_{sol['id']}")
+
+                                c_ed_a, c_ed_b = st.columns(2)
+                                with c_ed_a:
+                                    if st.button("💾 Salvar Edição", key=f"btn_ed_sol_{sol['id']}", width="stretch"):
+                                        atualizar_solicitacao_admin(
+                                            sol["id"], ed_f_nome, ed_f_tel, ed_p_nome,
+                                            ed_end_r, ed_bai_r, ed_cid_r, ed_dt_ini,
+                                            novo_st_sol, ed_fpag, ed_stpag, ed_lnk,
+                                        )
+                                        st.success("Contrato atualizado!")
+                                        st.rerun()
+                                with c_ed_b:
+                                    conf_del = st.checkbox("Confirmar exclusão", key=f"chk_del_sol_{sol['id']}")
+                                    if st.button("🗑️ Excluir Contrato", key=f"btn_del_sol_{sol['id']}", width="stretch"):
+                                        if conf_del:
+                                            excluir_solicitacao(sol["id"])
+                                            st.rerun()
+                                        else:
+                                            st.warning("Marque 'Confirmar exclusão' primeiro.")
+
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
             st.write("Compare lado a lado a foto oficial do cadastro com a selfie capturada ao vivo na casa do paciente:")
@@ -1167,6 +1247,9 @@ with aba_backend:
                             st.write(f"🕒 **Data/Hora:** `{pt['data_hora']}`")
                             st.write(f"📍 **Localização GPS:** `{pt.get('localizacao_gps', '-')}`")
                             st.write(f"📝 **Observação:** {pt.get('observacao', '-')}")
+                            if st.button("🗑️ Excluir Registro", key=f"del_pt_{pt['id']}"):
+                                excluir_registro_ponto(pt["id"])
+                                st.rerun()
 
         with sub_prof:
             st.markdown("#### Dossiê Completo, Documentos Individuais e Edição")
@@ -1395,6 +1478,12 @@ with aba_backend:
                 novo_aviso = st.text_input("Faixa de aviso superior", value=cfg["aviso_topo"])
                 novo_slogan = st.text_input("Título principal da capa", value=cfg["slogan"])
                 novo_subtitulo = st.text_area("Subtítulo da capa", value=cfg["subtitulo"])
+                novo_quem_somos = st.text_area("Texto da seção 'Quem Somos'", value=cfg.get("quem_somos", ""), height=100)
+                c_pix1, c_pix2 = st.columns(2)
+                with c_pix1:
+                    nova_chave_pix = st.text_input("Chave Pix da Agência", value=cfg.get("chave_pix", ""))
+                with c_pix2:
+                    novo_titular_pix = st.text_input("Titular / Nome no Pix", value=cfg.get("titular_pix", ""))
 
                 c_cms1, c_cms2, c_cms3 = st.columns(3)
                 with c_cms1:
@@ -1412,5 +1501,8 @@ with aba_backend:
                     salvar_config("whatsapp_suporte", novo_whats)
                     salvar_config("valor_base_plantao_12h", novo_repasse_base)
                     salvar_config("taxa_administracao", nova_taxa)
+                    salvar_config("quem_somos", novo_quem_somos)
+                    salvar_config("chave_pix", nova_chave_pix)
+                    salvar_config("titular_pix", novo_titular_pix)
                     st.success("Regras e configurações atualizadas!")
                     st.rerun()
