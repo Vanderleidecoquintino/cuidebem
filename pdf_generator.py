@@ -1,573 +1,136 @@
-import hashlib
-import os
-import random
-import sqlite3
 from datetime import datetime
-
-try:
-    import streamlit as st
-    _DATABASE_URL = st.secrets.get("DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
-except Exception:
-    _DATABASE_URL = os.environ.get("DATABASE_URL", "")
-
-USE_PG = bool(_DATABASE_URL and _DATABASE_URL.startswith(("postgres://", "postgresql://")))
-DB_PATH = "cuidabem.db"
-
-if USE_PG:
-    import psycopg2
-    import psycopg2.extras
+from fpdf import FPDF
 
 
-def _get_conn():
-    if USE_PG:
-        url = _DATABASE_URL.replace("postgres://", "postgresql://", 1)
-        return psycopg2.connect(url)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
+def _txt(texto):
+    """Converte strings para latin-1 de forma segura para o FPDF."""
+    if texto is None:
+        return ""
+    return str(texto).encode("latin-1", "replace").decode("latin-1")
 
 
-def _ph():
-    return "%s" if USE_PG else "?"
+class ContratoPDF(FPDF):
+    def header(self):
+        self.set_font("Helvetica", "B", 14)
+        self.set_text_color(27, 73, 101)
+        self.cell(0, 8, _txt("CuidaBem - Contrato de Intermediacao e Prestacao de Servicos"), align="C", new_x="LMARGIN", new_y="NEXT")
+        self.set_font("Helvetica", "", 9)
+        self.set_text_color(100, 100, 100)
+        self.cell(0, 5, _txt("Cuidadores Verificados & Enfermagem Domiciliar"), align="C", new_x="LMARGIN", new_y="NEXT")
+        self.ln(4)
+        self.set_draw_color(27, 73, 101)
+        self.line(10, self.get_y(), 200, self.get_y())
+        self.ln(5)
 
-
-def _hash_senha(senha):
-    return hashlib.sha256(str(senha).encode("utf-8")).hexdigest()
-
-
-def _converter_blobs(d):
-    """Converte qualquer coluna BYTEA (memoryview) do PostgreSQL em bytes puros."""
-    if not d:
-        return d
-    return {k: (bytes(v) if isinstance(v, memoryview) else v) for k, v in d.items()}
-
-
-def _rows_to_dicts(cursor, rows):
-    if not rows:
-        return []
-    if USE_PG:
-        cols = [desc[0] for desc in cursor.description]
-        return [_converter_blobs(dict(zip(cols, r))) for r in rows]
-    return [_converter_blobs(dict(r)) for r in rows]
-
-
-def _row_to_dict(cursor, row):
-    if not row:
-        return None
-    if USE_PG:
-        cols = [desc[0] for desc in cursor.description]
-        return _converter_blobs(dict(zip(cols, row)))
-    return _converter_blobs(dict(row))
-
-
-def _blob(data):
-    if data is None:
-        return None
-    if isinstance(data, memoryview):
-        data = bytes(data)
-    return psycopg2.Binary(data) if USE_PG else sqlite3.Binary(data)
-
-
-def init_db():
-    conn = _get_conn()
-    cur = conn.cursor()
-
-    pk = "SERIAL PRIMARY KEY" if USE_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    blob_t = "BYTEA" if USE_PG else "BLOB"
-
-    cur.execute(f"""
-        CREATE TABLE IF NOT EXISTS configs (
-            chave TEXT PRIMARY KEY,
-            valor TEXT
-        )
-    """)
-
-    cur.execute(f"""
-        CREATE TABLE IF NOT EXISTS cuidadores (
-            id {pk},
-            nome TEXT NOT NULL,
-            cpf TEXT NOT NULL,
-            email TEXT UNIQUE NOT NULL,
-            senha_hash TEXT NOT NULL,
-            telefone TEXT,
-            cidade TEXT,
-            bairro TEXT,
-            experiencia_anos INTEGER DEFAULT 0,
-            especialidades TEXT,
-            valor_repasse_plantao REAL DEFAULT 170.0,
-            curso_info TEXT,
-            bio TEXT,
-            categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)',
-            coren_numero TEXT DEFAULT '',
-            foto_bytes {blob_t},
-            doc_rg_bytes {blob_t},
-            doc_rg_nome TEXT,
-            doc_endereco_bytes {blob_t},
-            doc_endereco_nome TEXT,
-            doc_antecedentes_bytes {blob_t},
-            doc_antecedentes_nome TEXT,
-            doc_certificado_bytes {blob_t},
-            doc_certificado_nome TEXT,
-            aceite_biometria INTEGER DEFAULT 1,
-            email_verificado INTEGER DEFAULT 0,
-            codigo_verificacao TEXT,
-            status TEXT DEFAULT 'pendente',
-            nota REAL DEFAULT 5.0,
-            destaque INTEGER DEFAULT 0,
-            criado_em TEXT
-        )
-    """)
-
-    cur.execute(f"""
-        CREATE TABLE IF NOT EXISTS solicitacoes (
-            id {pk},
-            familia_nome TEXT,
-            familia_cpf TEXT,
-            familia_telefone TEXT,
-            cidade_atendimento TEXT,
-            bairro_atendimento TEXT,
-            paciente_nome TEXT,
-            modalidade TEXT,
-            qtd_plantoes INTEGER,
-            qtd_profissionais INTEGER,
-            data_inicio TEXT,
-            valor_repasse_total REAL,
-            taxa_agencia_valor REAL,
-            valor_total_cliente REAL,
-            observacoes_triagem TEXT,
-            cuidadores_alocados TEXT DEFAULT '',
-            status_solicitacao TEXT DEFAULT 'Aguardando Alocação',
-            criado_em TEXT
-        )
-    """)
-
-    cur.execute(f"""
-        CREATE TABLE IF NOT EXISTS registros_ponto (
-            id {pk},
-            solicitacao_id INTEGER,
-            cuidador_id INTEGER,
-            tipo_registro TEXT,
-            localizacao_gps TEXT,
-            selfie_bytes {blob_t},
-            observacao TEXT,
-            data_hora TEXT
-        )
-    """)
-
-    cur.execute(f"""
-        CREATE TABLE IF NOT EXISTS diario_plantao (
-            id {pk},
-            solicitacao_id INTEGER,
-            cuidador_id INTEGER,
-            paciente_nome TEXT,
-            evento TEXT,
-            observacao TEXT,
-            horario TEXT
-        )
-    """)
-
-    # Migração segura para bases SQLite antigas (v7 -> v8)
-    if not USE_PG:
-        cols_existentes = [r[1] for r in cur.execute("PRAGMA table_info(cuidadores)").fetchall()]
-        if "categoria_profissional" not in cols_existentes:
-            cur.execute("ALTER TABLE cuidadores ADD COLUMN categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)'")
-        if "coren_numero" not in cols_existentes:
-            cur.execute("ALTER TABLE cuidadores ADD COLUMN coren_numero TEXT DEFAULT ''")
-
-    defaults = {
-        "nome_marca": "CuidaBem",
-        "aviso_topo": "Cuidadores Verificados & Enfermagem Domiciliar",
-        "slogan": "Cuidado humanizado e seguro para quem você mais ama",
-        "subtitulo": "Selecionamos, escalamos e acompanhamos profissionais de confiança com check-in facial, GPS e diário de plantão em tempo real.",
-        "whatsapp_suporte": "(11) 99999-9999",
-        "valor_base_plantao_12h": "170",
-        "taxa_administracao": "25",
-    }
-    p = _ph()
-    for k, v in defaults.items():
-        if USE_PG:
-            cur.execute(
-                f"INSERT INTO configs (chave, valor) VALUES ({p}, {p}) ON CONFLICT (chave) DO NOTHING",
-                (k, v),
-            )
-        else:
-            cur.execute(
-                f"INSERT OR IGNORE INTO configs (chave, valor) VALUES ({p}, {p})",
-                (k, v),
-            )
-
-    # Seed inicial (apenas se não houver nenhum cuidador cadastrado)
-    cur.execute("SELECT COUNT(*) FROM cuidadores")
-    total = cur.fetchone()[0]
-    if total == 0:
+    def footer(self):
+        self.set_y(-15)
+        self.set_font("Helvetica", "I", 8)
+        self.set_text_color(128, 128, 128)
         agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-        seeds = [
-            (
-                "Mariana Silva", "123.456.789-00", "mariana@cuidabem.com", _hash_senha("123456"),
-                "(11) 98888-1111", "Diadema", "Centro", 5, "Idosos, Alzheimer / Demência",
-                170.0, "Curso de Cuidador de Idosos (160h)",
-                "Especialista em rotina de pacientes com demência e acompanhamento diário.",
-                "Cuidador (CBO 5162-10)", "", 1, 1, "aprovado", 4.9, 1, agora,
-            ),
-            (
-                "Carlos Eduardo Santos", "987.654.321-11", "carlos@cuidabem.com", _hash_senha("123456"),
-                "(11) 98888-2222", "Diadema", "Serraria", 4, "Mobilidade Reduzida, Acompanhamento Hospitalar",
-                170.0, "Formação de Cuidador (120h) + Mobilidade Segura",
-                "Experiência com transferências seguras e acompanhamento hospitalar.",
-                "Cuidador (CBO 5162-10)", "", 1, 1, "aprovado", 4.8, 0, agora,
-            ),
-        ]
-        for s in seeds:
-            cur.execute(f"""
-                INSERT INTO cuidadores (
-                    nome, cpf, email, senha_hash, telefone, cidade, bairro, experiencia_anos,
-                    especialidades, valor_repasse_plantao, curso_info, bio, categoria_profissional,
-                    coren_numero, aceite_biometria, email_verificado, status, nota, destaque, criado_em
-                ) VALUES ({', '.join([p]*20)})
-            """, s)
-
-    conn.commit()
-    conn.close()
+        self.cell(0, 10, _txt(f"Gerado por CuidaBem em {agora} | Pagina {self.page_no()}"), align="C")
 
 
-def obter_configs():
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT chave, valor FROM configs")
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return {r["chave"]: r["valor"] for r in rows}
+def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
+    pdf = ContratoPDF()
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.add_page()
 
+    # Dados da Solicitação / Família
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(0, 7, _txt("1. DADOS DA CONTRATANTE (FAMILIA) E DO PACIENTE"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(30, 30, 30)
 
-def salvar_config(chave, valor):
-    conn = _get_conn()
-    cur = conn.cursor()
-    p = _ph()
-    if USE_PG:
-        cur.execute(
-            f"""INSERT INTO configs (chave, valor) VALUES ({p}, {p})
-                ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor""",
-            (chave, str(valor)),
-        )
-    else:
-        cur.execute(
-            f"INSERT OR REPLACE INTO configs (chave, valor) VALUES ({p}, {p})",
-            (chave, str(valor)),
-        )
-    conn.commit()
-    conn.close()
-
-
-def registrar_conta_cuidador(
-    nome, cpf, email, senha, telefone, cidade, bairro, experiencia_anos,
-    especialidades, valor_repasse_plantao, curso_info, bio,
-    foto_bytes=None, doc_rg_bytes=None, doc_rg_nome=None,
-    doc_endereco_bytes=None, doc_endereco_nome=None,
-    doc_antecedentes_bytes=None, doc_antecedentes_nome=None,
-    doc_certificado_bytes=None, doc_certificado_nome=None,
-    aceite_biometria=1, categoria_profissional="Cuidador (CBO 5162-10)", coren_numero="",
-):
-    email_norm = email.strip().lower()
-    codigo = f"{random.randint(100000, 999999)}"
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    p = _ph()
-
-    conn = _get_conn()
-    cur = conn.cursor()
-    try:
-        cur.execute(f"""
-            INSERT INTO cuidadores (
-                nome, cpf, email, senha_hash, telefone, cidade, bairro, experiencia_anos,
-                especialidades, valor_repasse_plantao, curso_info, bio,
-                categoria_profissional, coren_numero,
-                foto_bytes, doc_rg_bytes, doc_rg_nome,
-                doc_endereco_bytes, doc_endereco_nome,
-                doc_antecedentes_bytes, doc_antecedentes_nome,
-                doc_certificado_bytes, doc_certificado_nome,
-                aceite_biometria, email_verificado, codigo_verificacao, status, nota, destaque, criado_em
-            ) VALUES ({', '.join([p]*30)})
-        """, (
-            nome, cpf, email_norm, _hash_senha(senha), telefone, cidade, bairro, experiencia_anos,
-            especialidades, valor_repasse_plantao, curso_info, bio,
-            categoria_profissional, coren_numero,
-            _blob(foto_bytes), _blob(doc_rg_bytes), doc_rg_nome,
-            _blob(doc_endereco_bytes), doc_endereco_nome,
-            _blob(doc_antecedentes_bytes), doc_antecedentes_nome,
-            _blob(doc_certificado_bytes), doc_certificado_nome,
-            aceite_biometria, 0, codigo, "pendente", 5.0, 0, agora,
-        ))
-        conn.commit()
-        return True, "Cadastro enviado com sucesso!", codigo
-    except Exception as e:
-        conn.rollback()
-        if "unique" in str(e).lower() or "duplicate" in str(e).lower():
-            return False, "Este e-mail já está cadastrado na plataforma.", None
-        return False, f"Erro ao cadastrar: {e}", None
-    finally:
-        conn.close()
-
-
-def confirmar_codigo_email(email, codigo):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"SELECT id, codigo_verificacao FROM cuidadores WHERE email = {p}", (email.strip().lower(),))
-    row = _row_to_dict(cur, cur.fetchone())
-    if not row:
-        conn.close()
-        return False, "E-mail não encontrado."
-    if str(row["codigo_verificacao"]).strip() != str(codigo).strip():
-        conn.close()
-        return False, "Código inválido. Confira os 6 dígitos e tente novamente."
-    cur.execute(f"UPDATE cuidadores SET email_verificado = 1 WHERE id = {p}", (row["id"],))
-    conn.commit()
-    conn.close()
-    return True, "E-mail verificado com sucesso! Agora você já pode fazer login."
-
-
-def autenticar_cuidador(email, senha):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"SELECT * FROM cuidadores WHERE email = {p}", (email.strip().lower(),))
-    row = _row_to_dict(cur, cur.fetchone())
-    conn.close()
-    if not row:
-        return None, "E-mail ou senha incorretos."
-    if row["senha_hash"] != _hash_senha(senha):
-        return None, "E-mail ou senha incorretos."
-    if not row.get("email_verificado"):
-        return None, "EMAIL_NAO_VERIFICADO"
-    return row, "OK"
-
-
-def obter_cuidador_por_id(cid):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"SELECT * FROM cuidadores WHERE id = {p}", (cid,))
-    row = _row_to_dict(cur, cur.fetchone())
-    conn.close()
-    return row
-
-
-def listar_cuidadores(status="todos"):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    if status == "todos":
-        cur.execute("SELECT * FROM cuidadores ORDER BY destaque DESC, id DESC")
-    else:
-        cur.execute(f"SELECT * FROM cuidadores WHERE status = {p} ORDER BY destaque DESC, id DESC", (status,))
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return rows
-
-
-def obter_cuidadores_por_ids(ids_csv):
-    ids = [int(x) for x in str(ids_csv or "").split(",") if x.strip().isdigit()]
-    if not ids:
-        return []
-    p = _ph()
-    placeholders = ", ".join([p] * len(ids))
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"SELECT * FROM cuidadores WHERE id IN ({placeholders})", tuple(ids))
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return rows
-
-
-def atualizar_cuidador_completo_admin(
-    cuidador_id, nome, telefone, cidade, bairro, experiencia_anos,
-    especialidades, curso_info, bio, status, valor_repasse, nota, destaque,
-    nova_foto_bytes=None, novo_rg=None, novo_endereco=None,
-    novo_antecedentes=None, novo_certificado=None,
-    categoria_profissional=None, coren_numero=None,
-):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"""
-        UPDATE cuidadores SET
-            nome = {p}, telefone = {p}, cidade = {p}, bairro = {p},
-            experiencia_anos = {p}, especialidades = {p}, curso_info = {p},
-            bio = {p}, status = {p}, valor_repasse_plantao = {p},
-            nota = {p}, destaque = {p}
-        WHERE id = {p}
-    """, (
-        nome, telefone, cidade, bairro, experiencia_anos,
-        especialidades, curso_info, bio, status, valor_repasse,
-        nota, 1 if destaque else 0, cuidador_id,
+    sid = solicitacao.get("id", "-")
+    pdf.multi_cell(0, 6, _txt(
+        f"Protocolo: #{sid}\n"
+        f"Contratante: {solicitacao.get('familia_nome', '-')} | CPF: {solicitacao.get('familia_cpf', '-')}\n"
+        f"Telefone/WhatsApp: {solicitacao.get('familia_telefone', '-')}\n"
+        f"Paciente: {solicitacao.get('paciente_nome', '-')}\n"
+        f"Local de Atendimento: {solicitacao.get('bairro_atendimento', '-')}, {solicitacao.get('cidade_atendimento', '-')}\n"
+        f"Modalidade: {solicitacao.get('modalidade', '-')} | Inicio: {solicitacao.get('data_inicio', '-')}\n"
+        f"Quantidade de Plantoes: {solicitacao.get('qtd_plantoes', 1)} | Profissionais Escalados: {solicitacao.get('qtd_profissionais', 1)}"
     ))
-    if categoria_profissional is not None:
-        cur.execute(f"UPDATE cuidadores SET categoria_profissional = {p} WHERE id = {p}", (categoria_profissional, cuidador_id))
-    if coren_numero is not None:
-        cur.execute(f"UPDATE cuidadores SET coren_numero = {p} WHERE id = {p}", (coren_numero, cuidador_id))
-    if nova_foto_bytes:
-        cur.execute(f"UPDATE cuidadores SET foto_bytes = {p} WHERE id = {p}", (_blob(nova_foto_bytes), cuidador_id))
-    if novo_rg:
-        cur.execute(f"UPDATE cuidadores SET doc_rg_bytes = {p}, doc_rg_nome = {p} WHERE id = {p}", (_blob(novo_rg[0]), novo_rg[1], cuidador_id))
-    if novo_endereco:
-        cur.execute(f"UPDATE cuidadores SET doc_endereco_bytes = {p}, doc_endereco_nome = {p} WHERE id = {p}", (_blob(novo_endereco[0]), novo_endereco[1], cuidador_id))
-    if novo_antecedentes:
-        cur.execute(f"UPDATE cuidadores SET doc_antecedentes_bytes = {p}, doc_antecedentes_nome = {p} WHERE id = {p}", (_blob(novo_antecedentes[0]), novo_antecedentes[1], cuidador_id))
-    if novo_certificado:
-        cur.execute(f"UPDATE cuidadores SET doc_certificado_bytes = {p}, doc_certificado_nome = {p} WHERE id = {p}", (_blob(novo_certificado[0]), novo_certificado[1], cuidador_id))
-    conn.commit()
-    conn.close()
+    pdf.ln(3)
 
+    # Observações de Triagem
+    obs = solicitacao.get("observacoes_triagem")
+    if obs:
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.cell(0, 6, _txt("Observacoes da Triagem:"), new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 9)
+        pdf.multi_cell(0, 5, _txt(obs))
+        pdf.ln(3)
 
-def excluir_cuidador(cuidador_id):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"DELETE FROM cuidadores WHERE id = {p}", (cuidador_id,))
-    conn.commit()
-    conn.close()
+    # Profissionais Alocados (com Categoria e COREN)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(0, 7, _txt("2. PROFISSIONAIS ESCALADOS"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(30, 30, 30)
 
-
-def criar_solicitacao(
-    familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-    bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-    qtd_profissionais, data_inicio, valor_repasse_total,
-    taxa_agencia_valor, valor_total_cliente, observacoes_triagem,
-):
-    p = _ph()
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    conn = _get_conn()
-    cur = conn.cursor()
-    if USE_PG:
-        cur.execute(f"""
-            INSERT INTO solicitacoes (
-                familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-                bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-                qtd_profissionais, data_inicio, valor_repasse_total,
-                taxa_agencia_valor, valor_total_cliente, observacoes_triagem, criado_em
-            ) VALUES ({', '.join([p]*15)}) RETURNING id
-        """, (
-            familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-            bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-            qtd_profissionais, data_inicio, valor_repasse_total,
-            taxa_agencia_valor, valor_total_cliente, observacoes_triagem, agora,
-        ))
-        sid = cur.fetchone()[0]
+    if not cuidadores_escalados:
+        pdf.cell(0, 6, _txt("Nenhum profissional alocado ate o momento."), new_x="LMARGIN", new_y="NEXT")
     else:
-        cur.execute(f"""
-            INSERT INTO solicitacoes (
-                familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-                bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-                qtd_profissionais, data_inicio, valor_repasse_total,
-                taxa_agencia_valor, valor_total_cliente, observacoes_triagem, criado_em
-            ) VALUES ({', '.join([p]*15)})
-        """, (
-            familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-            bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-            qtd_profissionais, data_inicio, valor_repasse_total,
-            taxa_agencia_valor, valor_total_cliente, observacoes_triagem, agora,
-        ))
-        sid = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return sid
+        for idx, c in enumerate(cuidadores_escalados, start=1):
+            categoria = c.get("categoria_profissional") or "Cuidador (CBO 5162-10)"
+            coren = (c.get("coren_numero") or "").strip()
+            coren_txt = f" | COREN: {coren}" if coren else ""
+            pdf.multi_cell(0, 6, _txt(
+                f"{idx}. {c.get('nome', '-')} | CPF: {c.get('cpf', '-')}\n"
+                f"   Categoria: {categoria}{coren_txt}\n"
+                f"   Contato: {c.get('telefone', '-')} | Formacao: {c.get('curso_info', '-')}"
+            ))
+            pdf.ln(2)
 
+    pdf.ln(2)
 
-def listar_solicitacoes():
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM solicitacoes ORDER BY id DESC")
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return rows
+    # Valores
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(0, 7, _txt("3. CONDICOES FINANCEIRAS"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(30, 30, 30)
 
+    repasse = float(solicitacao.get("valor_repasse_total") or 0)
+    taxa = float(solicitacao.get("taxa_agencia_valor") or 0)
+    total = float(solicitacao.get("valor_total_cliente") or 0)
 
-def listar_solicitacoes_do_cuidador(cuidador_id):
-    todas = listar_solicitacoes()
-    cid_str = str(cuidador_id)
-    return [
-        s for s in todas
-        if cid_str in [x.strip() for x in str(s.get("cuidadores_alocados", "")).split(",") if x.strip()]
-    ]
+    pdf.multi_cell(0, 6, _txt(
+        f"Valor total de repasse aos profissionais: R$ {repasse:,.2f}\n"
+        f"Taxa de intermediacao e gestao CuidaBem: R$ {taxa:,.2f}\n"
+        f"VALOR TOTAL DO CONTRATO: R$ {total:,.2f}"
+    ))
+    pdf.ln(4)
 
+    # Cláusulas Básicas
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(0, 7, _txt("4. DISPOSICOES GERAIS"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(50, 50, 50)
+    pdf.multi_cell(0, 5, _txt(
+        "4.1. A CuidaBem atua como plataforma de intermediacao, selecao, escala e acompanhamento "
+        "operacional (check-in/check-out facial, GPS e diario de plantao), nao estabelecendo vinculo "
+        "empregaticio direto com as partes.\n"
+        "4.2. Os profissionais categorizados como Cuidador (CBO 5162-10) atuam exclusivamente em "
+        "cuidados de apoio, higiene, alimentacao, mobilidade e acompanhamento, sendo procedimentos "
+        "tecnicos invasivos restritos a profissionais de Enfermagem com registro ativo no COREN.\n"
+        "4.3. Eventuais cancelamentos ou alteracoes de escala devem ser comunicados com antecedencia "
+        "minima de 12 horas pelo canal oficial de atendimento."
+    ))
+    pdf.ln(12)
 
-def atualizar_alocacao_solicitacao(solicitacao_id, ids_lista, novo_status):
-    p = _ph()
-    ids_csv = ",".join(str(i) for i in ids_lista)
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(
-        f"UPDATE solicitacoes SET cuidadores_alocados = {p}, status_solicitacao = {p} WHERE id = {p}",
-        (ids_csv, novo_status, solicitacao_id),
-    )
-    conn.commit()
-    conn.close()
+    # Assinaturas
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(30, 30, 30)
+    pdf.cell(90, 6, _txt("____________________________________"), align="C")
+    pdf.cell(10, 6, "")
+    pdf.cell(90, 6, _txt("____________________________________"), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(90, 6, _txt("Contratante (Familia)"), align="C")
+    pdf.cell(10, 6, "")
+    pdf.cell(90, 6, _txt("CuidaBem - Intermediacao"), align="C", new_x="LMARGIN", new_y="NEXT")
 
-
-def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao):
-    p = _ph()
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"""
-        INSERT INTO registros_ponto (
-            solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao, data_hora
-        ) VALUES ({', '.join([p]*7)})
-    """, (solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, _blob(selfie_bytes), observacao, agora))
-    conn.commit()
-    conn.close()
-
-
-def listar_registros_ponto(solicitacao_id=None):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    if solicitacao_id:
-        cur.execute(f"""
-            SELECT r.*, c.nome AS cuidador_nome, c.foto_bytes AS foto_cadastro, s.paciente_nome
-            FROM registros_ponto r
-            LEFT JOIN cuidadores c ON r.cuidador_id = c.id
-            LEFT JOIN solicitacoes s ON r.solicitacao_id = s.id
-            WHERE r.solicitacao_id = {p}
-            ORDER BY r.id DESC
-        """, (solicitacao_id,))
-    else:
-        cur.execute("""
-            SELECT r.*, c.nome AS cuidador_nome, c.foto_bytes AS foto_cadastro, s.paciente_nome
-            FROM registros_ponto r
-            LEFT JOIN cuidadores c ON r.cuidador_id = c.id
-            LEFT JOIN solicitacoes s ON r.solicitacao_id = s.id
-            ORDER BY r.id DESC
-        """)
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return rows
-
-
-def registrar_evento_diario(solicitacao_id, cuidador_id, paciente_nome, evento, observacao):
-    p = _ph()
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"""
-        INSERT INTO diario_plantao (solicitacao_id, cuidador_id, paciente_nome, evento, observacao, horario)
-        VALUES ({', '.join([p]*6)})
-    """, (solicitacao_id, cuidador_id, paciente_nome, evento, observacao, agora))
-    conn.commit()
-    conn.close()
-
-
-def listar_diario(solicitacao_id):
-    p = _ph()
-    conn = _get_conn()
-    cur = conn.cursor()
-    cur.execute(f"""
-        SELECT d.*, c.nome AS cuidador_nome
-        FROM diario_plantao d
-        LEFT JOIN cuidadores c ON d.cuidador_id = c.id
-        WHERE d.solicitacao_id = {p}
-        ORDER BY d.id DESC
-    """, (solicitacao_id,))
-    rows = _rows_to_dicts(cur, cur.fetchall())
-    conn.close()
-    return rows
+    return bytes(pdf.output())
 
