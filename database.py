@@ -691,3 +691,73 @@ def listar_diario(solicitacao_id):
     rows = _rows_to_dicts(cur, cur.fetchall())
     conn.close()
     return rows
+
+
+def listar_relatorio_escalas(incluir_sem_alocacao=False):
+    """Faz o cruzamento (INNER/LEFT JOIN) entre solicitações e cuidadores alocados."""
+    sols = listar_solicitacoes()
+    cuidadores = {c["id"]: c for c in listar_cuidadores(status="todos")}
+    linhas = []
+
+    for s in sols:
+        ids_csv = str(s.get("cuidadores_alocados") or "")
+        ids = [int(x.strip()) for x in ids_csv.split(",") if x.strip().isdigit()]
+
+        if not ids:
+            if incluir_sem_alocacao:
+                linhas.append({
+                    "contrato_id": s["id"],
+                    "paciente_nome": s.get("paciente_nome") or "",
+                    "familia_nome": s.get("familia_nome") or "",
+                    "status_solicitacao": s.get("status_solicitacao") or "",
+                    "modalidade": s.get("modalidade") or "",
+                    "data_inicio": s.get("data_inicio") or "",
+                    "cuidador_id": None,
+                    "cuidador_nome": "Aguardando Alocação",
+                    "cuidador_whatsapp": "-",
+                    "categoria_profissional": "-",
+                })
+            continue
+
+        for cid in ids:
+            c = cuidadores.get(cid)
+            if not c:
+                continue
+            linhas.append({
+                "contrato_id": s["id"],
+                "paciente_nome": s.get("paciente_nome") or "",
+                "familia_nome": s.get("familia_nome") or "",
+                "status_solicitacao": s.get("status_solicitacao") or "",
+                "modalidade": s.get("modalidade") or "",
+                "data_inicio": s.get("data_inicio") or "",
+                "cuidador_id": c["id"],
+                "cuidador_nome": c.get("nome") or "",
+                "cuidador_whatsapp": c.get("telefone") or "-",
+                "categoria_profissional": c.get("categoria_profissional") or "Cuidador (CBO 5162-10)",
+            })
+    return linhas
+
+
+def listar_relatorio_turnos():
+    """Faz o INNER JOIN de registros_ponto com solicitacoes e cuidadores."""
+    p_list = listar_registros_ponto()
+    linhas = []
+    for r in p_list:
+        data_hora = str(r.get("data_hora") or "")
+        turno = "Não identificado"
+        if " " in data_hora and ":" in data_hora:
+            try:
+                hora = int(data_hora.split(" ")[1].split(":")[0])
+                turno = "Diurno (06h–18h)" if 6 <= hora < 18 else "Noturno (18h–06h)"
+            except Exception:
+                pass
+        linhas.append({
+            "contrato_id": r.get("solicitacao_id"),
+            "paciente_nome": r.get("paciente_nome") or "-",
+            "cuidador_nome": r.get("cuidador_nome") or "-",
+            "tipo_registro": r.get("tipo_registro") or "-",
+            "turno": turno,
+            "data_hora": data_hora,
+            "localizacao_gps": r.get("localizacao_gps") or "-",
+        })
+    return linhas

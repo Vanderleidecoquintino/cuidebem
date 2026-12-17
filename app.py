@@ -31,6 +31,8 @@ from database import (
     listar_registros_ponto,
     listar_diario,
     registrar_evento_diario,
+    listar_relatorio_escalas,
+    listar_relatorio_turnos,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -1060,10 +1062,11 @@ with aba_backend:
                 st.session_state["admin_autenticado"] = False
                 st.rerun()
 
-        sub_alocacao, sub_biometria, sub_prof, sub_dash, sub_cms = st.tabs([
+        sub_alocacao, sub_biometria, sub_prof, sub_relatorios, sub_dash, sub_cms = st.tabs([
             "📅 Pedidos & Alocação de Equipe",
             "📸 Auditoria Check-in Facial",
             "🛡️ Banco de Cuidadores (Dossiê & Edição)",
+            "🔎 Relatórios & Escalas",
             "📊 Financeiro & Relatórios",
             "🎨 Regras & Taxas (CMS)",
         ])
@@ -1295,6 +1298,68 @@ with aba_backend:
                             if st.button("🗑️ Excluir", key=f"dl_{p['id']}", width="stretch"):
                                 excluir_cuidador(p["id"])
                                 st.rerun()
+
+        with sub_relatorios:
+            st.markdown("#### 🔎 Consulta Cruzada: Cuidador x Paciente x Horário de Turnos")
+            tipo_consulta = st.selectbox(
+                "Escolha a consulta (equivalente ao SQL):",
+                [
+                    "INNER JOIN — Cuidadores x Pacientes (Escalas Alocadas)",
+                    "LEFT JOIN — Todas as Solicitações x Cuidadores (inclui pendentes)",
+                    "INNER JOIN — Horários de Turno / Check-in Facial",
+                ],
+                key="rel_tipo_join",
+            )
+
+            f1, f2, f3 = st.columns(3)
+            with f1:
+                busca_cuidador = st.text_input("Buscar por nome do cuidador:", placeholder="Ex: Mariana", key="rel_busca_c")
+            with f2:
+                busca_paciente = st.text_input("Buscar por nome do paciente:", placeholder="Ex: Dona Helena", key="rel_busca_p")
+            with f3:
+                filtro_turno = st.selectbox(
+                    "Filtrar por turno / horário:",
+                    ["Todos", "Diurno (06h–18h)", "Noturno (18h–06h)", "Check-in", "Check-out"],
+                    key="rel_filtro_turno",
+                )
+
+            if "Horários de Turno" in tipo_consulta:
+                dados = listar_relatorio_turnos()
+                df = pd.DataFrame(dados)
+                if not df.empty:
+                    if busca_cuidador:
+                        df = df[df["cuidador_nome"].str.contains(busca_cuidador, case=False, na=False)]
+                    if busca_paciente:
+                        df = df[df["paciente_nome"].str.contains(busca_paciente, case=False, na=False)]
+                    if filtro_turno in ("Diurno (06h–18h)", "Noturno (18h–06h)"):
+                        df = df[df["turno"] == filtro_turno]
+                    elif filtro_turno in ("Check-in", "Check-out"):
+                        df = df[df["tipo_registro"].str.contains(filtro_turno, case=False, na=False)]
+            else:
+                incluir_pendentes = "LEFT JOIN" in tipo_consulta
+                dados = listar_relatorio_escalas(incluir_sem_alocacao=incluir_pendentes)
+                df = pd.DataFrame(dados)
+                if not df.empty:
+                    if busca_cuidador:
+                        df = df[df["cuidador_nome"].str.contains(busca_cuidador, case=False, na=False)]
+                    if busca_paciente:
+                        df = df[df["paciente_nome"].str.contains(busca_paciente, case=False, na=False)]
+                    if filtro_turno == "Diurno (06h–18h)":
+                        df = df[df["modalidade"].str.contains("Diurno|24h|12h", case=False, na=False)]
+                    elif filtro_turno == "Noturno (18h–06h)":
+                        df = df[df["modalidade"].str.contains("Noturno|24h", case=False, na=False)]
+
+            if df.empty:
+                st.info("Nenhum registro encontrado para os filtros selecionados.")
+            else:
+                st.caption(f"Mostrando **{len(df)}** registro(s).")
+                st.dataframe(df, width="stretch", hide_index=True)
+                st.download_button(
+                    "📥 Exportar resultado filtrado (CSV)",
+                    data=df.to_csv(index=False).encode("utf-8"),
+                    file_name="relatorio_cuidabem_filtrado.csv",
+                    mime="text/csv",
+                )
 
         with sub_dash:
             todos_cuidadores = listar_cuidadores(status="todos")
