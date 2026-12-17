@@ -1,4 +1,3 @@
-
 import io
 import random
 import os
@@ -40,6 +39,16 @@ st.set_page_config(
 
 init_db()
 cfg = obter_configs()
+
+def _to_bytes(data):
+    """Garante que dados binários (ex.: memoryview do PostgreSQL) virem bytes puros."""
+    if data is None:
+        return None
+    if isinstance(data, memoryview):
+        return bytes(data)
+    if isinstance(data, bytearray):
+        return bytes(data)
+    return data
 
 def processar_imagem_upload(uploaded_file, max_dim=700):
     """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
@@ -227,6 +236,13 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
+OPCOES_CATEGORIA = [
+    "Cuidador (CBO 5162-10)",
+    "Auxiliar de Enfermagem",
+    "Técnico de Enfermagem",
+    "Enfermeiro(a)",
+]
+
 aba_inicio, aba_familia, aba_cuidador, aba_iot, aba_backend = st.tabs([
     "🏛️ Institucional & Equipe",
     "👨‍👩‍👧 Área da Família (Orçamento & Diário)",
@@ -242,7 +258,7 @@ with aba_inicio:
     # 1. FOTO / BANNER DA CAPA NO TOPO (LARGURA TOTAL)
     capa_path = os.path.join("assets", "capa.jpg")
     if os.path.exists(capa_path):
-        st.image(capa_path, use_container_width=True)
+        st.image(capa_path, width="stretch")
     else:
         st.markdown("""
         <div style="background: linear-gradient(135deg, #1B4965 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 32px 24px; text-align: center; margin-bottom: 16px;">
@@ -309,8 +325,9 @@ with aba_inicio:
                 with st.container(border=True):
                     cf1, cf2 = st.columns([1, 2.8])
                     with cf1:
-                        if c.get("foto_bytes"):
-                            st.image(c["foto_bytes"], use_container_width=True)
+                        foto_raw = _to_bytes(c.get("foto_bytes"))
+                        if foto_raw:
+                            st.image(foto_raw, width="stretch")
                         else:
                             st.markdown("""
                             <div style="background:#EEF4F8; border-radius:12px; padding:22px 8px; text-align:center; color:#1B4965;">
@@ -320,7 +337,11 @@ with aba_inicio:
                             """, unsafe_allow_html=True)
                     with cf2:
                         badge_dest = '<span class="featured-tag">★ DESTAQUE</span>' if c.get("destaque") else ""
+                        cat_prof = c.get("categoria_profissional") or "Cuidador (CBO 5162-10)"
+                        coren_num = (c.get("coren_numero") or "").strip()
+                        coren_txt = f" | **COREN:** {coren_num}" if coren_num else ""
                         st.markdown(f"#### {c['nome']} <span class='verified-tag'>🛡️ VERIFICADO</span>{badge_dest}", unsafe_allow_html=True)
+                        st.write(f"🩺 **{cat_prof}**{coren_txt}")
                         st.write(f"📍 **{c['cidade']} - {c['bairro']}** | ⭐ **{c['nota']:.1f}** | 💼 **{c['experiencia_anos']} anos exp.**")
                         st.write(f"**Especialidades:** {c['especialidades']}")
                         st.caption(c["curso_info"])
@@ -430,7 +451,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                     necessidades.append("Medicação via oral prescrita")
                 obs_triagem = f"{tipo_atendimento} | " + (", ".join(necessidades) if necessidades else "Acompanhamento diário")
 
-                if st.form_submit_button("✅ Enviar Solicitação para Alocação de Equipe", type="primary", use_container_width=True):
+                if st.form_submit_button("✅ Enviar Solicitação para Alocação de Equipe", type="primary", width="stretch"):
                     if not fam_nome or not fam_cpf or not fam_tel or not pac_nome:
                         st.error("Preencha todos os campos obrigatórios (*).")
                     else:
@@ -510,7 +531,7 @@ with aba_cuidador:
                 email_login = st.text_input("E-mail cadastrado:", key="login_email")
                 senha_login = st.text_input("Senha:", type="password", key="login_senha")
 
-                if st.button("Entrar no Portal do Cuidador", type="primary", use_container_width=True):
+                if st.button("Entrar no Portal do Cuidador", type="primary", width="stretch"):
                     user_obj, msg_login = autenticar_cuidador(email_login, senha_login)
                     if user_obj:
                         st.session_state["cuidador_logado_id"] = user_obj["id"]
@@ -535,6 +556,12 @@ with aba_cuidador:
                     senha_cad = st.text_input("Crie uma senha de acesso (mín. 6 caracteres) *", type="password")
 
                 senha_conf = st.text_input("Confirme sua senha *", type="password")
+
+                c_cat1, c_cat2 = st.columns(2)
+                with c_cat1:
+                    categoria_cad = st.selectbox("Categoria Profissional *", OPCOES_CATEGORIA)
+                with c_cat2:
+                    coren_cad = st.text_input("Número do COREN (obrigatório para Enfermagem)", placeholder="Ex: COREN-SP 123456")
 
                 c_loc1, c_loc2 = st.columns(2)
                 with c_loc1:
@@ -564,17 +591,19 @@ with aba_cuidador:
                     antecedentes_upload = st.file_uploader("4. Certidão de Antecedentes Criminais", key="cad_doc_ant")
                 with up_c2:
                     endereco_upload = st.file_uploader("3. Comprovante de Endereço", key="cad_doc_end")
-                    certificado_upload = st.file_uploader("5. Certificado de Curso de Cuidador", key="cad_doc_cert")
+                    certificado_upload = st.file_uploader("5. Certificado de Curso de Cuidador / Diploma", key="cad_doc_cert")
 
                 aceite_bio = st.checkbox("Declaro que as informações são verdadeiras e concordo com o uso de selfie ao vivo + localização GPS no início e fim dos plantões para segurança dos pacientes (LGPD).")
 
-                if st.form_submit_button("Criar Minha Conta e Enviar Documentos", type="primary", use_container_width=True):
+                if st.form_submit_button("Criar Minha Conta e Enviar Documentos", type="primary", width="stretch"):
                     if not nome or not cpf or not email_cad or not senha_cad or not bairro or not curso or not bio:
                         st.error("Preencha todos os campos obrigatórios marcados com *.")
                     elif len(senha_cad) < 6:
                         st.error("A senha deve ter pelo menos 6 caracteres.")
                     elif senha_cad != senha_conf:
                         st.error("A confirmação de senha não confere.")
+                    elif categoria_cad != "Cuidador (CBO 5162-10)" and not coren_cad.strip():
+                        st.error("Para categorias de Enfermagem, informe o número do COREN.")
                     elif not aceite_bio:
                         st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
                     else:
@@ -607,6 +636,8 @@ with aba_cuidador:
                             doc_certificado_bytes=cert_pack[0] if cert_pack else None,
                             doc_certificado_nome=cert_pack[1] if cert_pack else None,
                             aceite_biometria=1,
+                            categoria_profissional=categoria_cad,
+                            coren_numero=coren_cad.strip(),
                         )
                         if not ok:
                             st.error(msg_cad)
@@ -624,7 +655,7 @@ with aba_cuidador:
                 email_default = st.session_state.get("email_pendente_verif", "")
                 email_v = st.text_input("E-mail cadastrado:", value=email_default, key="verif_email_input")
                 cod_v = st.text_input("Código de 6 dígitos recebido:", max_chars=6, key="verif_cod_input")
-                if st.button("Confirmar Código e Ativar E-mail", type="primary", use_container_width=True):
+                if st.button("Confirmar Código e Ativar E-mail", type="primary", width="stretch"):
                     ok_v, msg_v = confirmar_codigo_email(email_v, cod_v)
                     if ok_v:
                         st.success(msg_v)
@@ -641,7 +672,7 @@ with aba_cuidador:
         with top_c1:
             st.success(f"👤 Bem-vindo(a), **{cuidador_logado['nome']}** (`{cuidador_logado['email']}`)")
         with top_c2:
-            if st.button("Sair da Conta", use_container_width=True):
+            if st.button("Sair da Conta", width="stretch"):
                 st.session_state["cuidador_logado_id"] = None
                 st.rerun()
 
@@ -684,7 +715,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
                         selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
 
-                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", use_container_width=True):
+                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch"):
                             if not selfie_foto:
                                 st.error("Toque primeiro no botão branco 'Take Photo' abaixo da câmera para capturar sua selfie antes de confirmar.")
                             else:
@@ -713,7 +744,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             ],
                         )
                         obs_diario = st.text_area("Detalhes para a família:", placeholder="Ex: Almoçou bem, tomou medicação das 12h conforme prescrição.")
-                        if st.button("📋 Publicar no Diário do Paciente", type="primary", use_container_width=True):
+                        if st.button("📋 Publicar no Diário do Paciente", type="primary", width="stretch"):
                             registrar_evento_diario(
                                 solicitacao_id=sol_atual["id"],
                                 cuidador_id=cuidador_logado["id"],
@@ -789,7 +820,7 @@ with aba_iot:
 
             cb1, cb2 = st.columns(2)
             with cb1:
-                if st.button("📤 Enviar Leitura Normal", type="primary", use_container_width=True, key="btn_iot_ok"):
+                if st.button("📤 Enviar Leitura Normal", type="primary", width="stretch", key="btn_iot_ok"):
                     pacote = _gerar_pacote_esp32(paciente_iot, decubito_iot, temp_iot, umidade_iot, botao_panico=False, movimento=movimento_iot)
                     st.session_state["historico_esp"].insert(0, pacote)
                     if salvar_no_diario and sol_iot_id:
@@ -800,7 +831,7 @@ with aba_iot:
                     st.success("Pacote recebido e processado!")
 
             with cb2:
-                if st.button("🚨 Simular Botão de Pânico", use_container_width=True, key="btn_iot_panico"):
+                if st.button("🚨 Simular Botão de Pânico", width="stretch", key="btn_iot_panico"):
                     pacote = _gerar_pacote_esp32(paciente_iot, decubito_iot, temp_iot, umidade_iot, botao_panico=True, movimento=True)
                     st.session_state["historico_esp"].insert(0, pacote)
                     if salvar_no_diario and sol_iot_id:
@@ -813,7 +844,7 @@ with aba_iot:
                         )
                     st.error("ALERTA DE PÂNICO DISPARADO!")
 
-            if st.button("🎲 Gerar Leitura Aleatória", use_container_width=True, key="btn_iot_rand"):
+            if st.button("🎲 Gerar Leitura Aleatória", width="stretch", key="btn_iot_rand"):
                 pacote = _gerar_pacote_esp32(
                     paciente_iot,
                     random.choice([
@@ -881,7 +912,7 @@ with aba_backend:
         with col_top_adm1:
             st.success("Painel Administrativo Ativo — Gestão de Escalas, Alocação, Auditoria Facial e Financeiro.")
         with col_top_adm2:
-            if st.button("Sair do Admin", use_container_width=True):
+            if st.button("Sair do Admin", width="stretch"):
                 st.session_state["admin_autenticado"] = False
                 st.rerun()
 
@@ -930,7 +961,7 @@ with aba_backend:
                             idx_st = opcoes_status.index(sol["status_solicitacao"]) if sol["status_solicitacao"] in opcoes_status else 0
                             novo_st_sol = st.selectbox("Status do Contrato:", opcoes_status, index=idx_st, key=f"st_sol_{sol['id']}")
 
-                            if st.button("💾 Salvar Alocação & Gerar Contrato PDF", key=f"btn_aloc_{sol['id']}", type="primary", use_container_width=True):
+                            if st.button("💾 Salvar Alocação & Gerar Contrato PDF", key=f"btn_aloc_{sol['id']}", type="primary", width="stretch"):
                                 atualizar_alocacao_solicitacao(sol["id"], selecionados, novo_st_sol)
                                 eq_obj = obter_cuidadores_por_ids(",".join(str(i) for i in selecionados))
                                 sol_atualizada = dict(sol)
@@ -947,7 +978,7 @@ with aba_backend:
                                     file_name=f"contrato_cuidabem_{sol['id']:04d}.pdf",
                                     mime="application/pdf",
                                     key=f"dl_pdf_sol_{sol['id']}",
-                                    use_container_width=True,
+                                    width="stretch",
                                 )
 
         with sub_biometria:
@@ -963,14 +994,16 @@ with aba_backend:
                         b_col1, b_col2, b_col3 = st.columns([1, 1, 2.5])
                         with b_col1:
                             st.caption("Foto Oficial (Cadastro)")
-                            if pt.get("foto_cadastro"):
-                                st.image(pt["foto_cadastro"], use_container_width=True)
+                            foto_cad = _to_bytes(pt.get("foto_cadastro"))
+                            if foto_cad:
+                                st.image(foto_cad, width="stretch")
                             else:
                                 st.info("Sem foto base no cadastro")
                         with b_col2:
                             st.caption("Selfie ao Vivo (Plantão)")
-                            if pt.get("selfie_bytes"):
-                                st.image(pt["selfie_bytes"], use_container_width=True)
+                            selfie_raw = _to_bytes(pt.get("selfie_bytes"))
+                            if selfie_raw:
+                                st.image(selfie_raw, width="stretch")
                             else:
                                 st.warning("Sem selfie")
                         with b_col3:
@@ -989,8 +1022,9 @@ with aba_backend:
                 with st.container(border=True):
                     c_img, c_dados, c_ctrl = st.columns([1.1, 2.4, 1.5])
                     with c_img:
-                        if p.get("foto_bytes"):
-                            st.image(p["foto_bytes"], use_container_width=True)
+                        foto_prof = _to_bytes(p.get("foto_bytes"))
+                        if foto_prof:
+                            st.image(foto_prof, width="stretch")
                         else:
                             st.warning("Sem foto oficial")
                         nova_foto_up = st.file_uploader(
@@ -1018,6 +1052,15 @@ with aba_backend:
                             ed_cid = st.text_input("Cidade:", value=p["cidade"], key=f"ed_cid_{p['id']}")
                         with ec3:
                             ed_bai = st.text_input("Bairro:", value=p["bairro"], key=f"ed_bai_{p['id']}")
+
+                        cat_atual = p.get("categoria_profissional") or "Cuidador (CBO 5162-10)"
+                        idx_cat = OPCOES_CATEGORIA.index(cat_atual) if cat_atual in OPCOES_CATEGORIA else 0
+                        ecat1, ecat2 = st.columns(2)
+                        with ecat1:
+                            ed_cat = st.selectbox("Categoria Profissional:", OPCOES_CATEGORIA, index=idx_cat, key=f"ed_cat_{p['id']}")
+                        with ecat2:
+                            ed_coren = st.text_input("COREN (se Enfermagem):", value=p.get("coren_numero") or "", key=f"ed_coren_{p['id']}")
+
                         ed_esp = st.text_input("Especialidades:", value=p["especialidades"], key=f"ed_esp_{p['id']}")
                         ed_cur = st.text_input("Formação:", value=p["curso_info"], key=f"ed_cur_{p['id']}")
                         ed_bio = st.text_area("Bio / Apresentação:", value=p["bio"], height=68, key=f"ed_bio_{p['id']}")
@@ -1025,21 +1068,25 @@ with aba_backend:
                         with st.expander("📂 Gerenciar / Baixar / Substituir Documentos Individuais"):
                             d_col1, d_col2 = st.columns(2)
                             with d_col1:
-                                if p.get("doc_rg_bytes"):
-                                    st.download_button("⬇️ Baixar RG / CNH", data=p["doc_rg_bytes"], file_name=p.get("doc_rg_nome") or "rg.jpg", key=f"dl_rg_{p['id']}", use_container_width=True)
+                                rg_raw = _to_bytes(p.get("doc_rg_bytes"))
+                                if rg_raw:
+                                    st.download_button("⬇️ Baixar RG / CNH", data=rg_raw, file_name=p.get("doc_rg_nome") or "rg.jpg", key=f"dl_rg_{p['id']}", width="stretch")
                                 up_rg_adm = st.file_uploader("Enviar/Trocar RG/CNH", key=f"up_rg_{p['id']}")
 
-                                if p.get("doc_antecedentes_bytes"):
-                                    st.download_button("⬇️ Baixar Antecedentes", data=p["doc_antecedentes_bytes"], file_name=p.get("doc_antecedentes_nome") or "antecedentes.jpg", key=f"dl_ant_{p['id']}", use_container_width=True)
+                                ant_raw = _to_bytes(p.get("doc_antecedentes_bytes"))
+                                if ant_raw:
+                                    st.download_button("⬇️ Baixar Antecedentes", data=ant_raw, file_name=p.get("doc_antecedentes_nome") or "antecedentes.jpg", key=f"dl_ant_{p['id']}", width="stretch")
                                 up_ant_adm = st.file_uploader("Enviar/Trocar Antecedentes", key=f"up_ant_{p['id']}")
 
                             with d_col2:
-                                if p.get("doc_endereco_bytes"):
-                                    st.download_button("⬇️ Baixar Comp. Endereço", data=p["doc_endereco_bytes"], file_name=p.get("doc_endereco_nome") or "endereco.jpg", key=f"dl_end_{p['id']}", use_container_width=True)
+                                end_raw = _to_bytes(p.get("doc_endereco_bytes"))
+                                if end_raw:
+                                    st.download_button("⬇️ Baixar Comp. Endereço", data=end_raw, file_name=p.get("doc_endereco_nome") or "endereco.jpg", key=f"dl_end_{p['id']}", width="stretch")
                                 up_end_adm = st.file_uploader("Enviar/Trocar Endereço", key=f"up_end_{p['id']}")
 
-                                if p.get("doc_certificado_bytes"):
-                                    st.download_button("⬇️ Baixar Certificado", data=p["doc_certificado_bytes"], file_name=p.get("doc_certificado_nome") or "certificado.jpg", key=f"dl_cert_{p['id']}", use_container_width=True)
+                                cert_raw = _to_bytes(p.get("doc_certificado_bytes"))
+                                if cert_raw:
+                                    st.download_button("⬇️ Baixar Certificado", data=cert_raw, file_name=p.get("doc_certificado_nome") or "certificado.jpg", key=f"dl_cert_{p['id']}", width="stretch")
                                 up_cert_adm = st.file_uploader("Enviar/Trocar Certificado", key=f"up_cert_{p['id']}")
 
                     with c_ctrl:
@@ -1056,7 +1103,7 @@ with aba_backend:
 
                         b_save, b_del = st.columns(2)
                         with b_save:
-                            if st.button("💾 Salvar", key=f"sv_{p['id']}", type="primary", use_container_width=True):
+                            if st.button("💾 Salvar", key=f"sv_{p['id']}", type="primary", width="stretch"):
                                 foto_tratada = processar_imagem_upload(nova_foto_up) if nova_foto_up else None
                                 rg_tratado = processar_documento_upload(up_rg_adm) if up_rg_adm else None
                                 end_tratado = processar_documento_upload(up_end_adm) if up_end_adm else None
@@ -1082,11 +1129,13 @@ with aba_backend:
                                     novo_endereco=end_tratado,
                                     novo_antecedentes=ant_tratado,
                                     novo_certificado=cert_tratado,
+                                    categoria_profissional=ed_cat,
+                                    coren_numero=ed_coren.strip(),
                                 )
                                 st.success("Dossiê atualizado!")
                                 st.rerun()
                         with b_del:
-                            if st.button("🗑️ Excluir", key=f"dl_{p['id']}", use_container_width=True):
+                            if st.button("🗑️ Excluir", key=f"dl_{p['id']}", width="stretch"):
                                 excluir_cuidador(p["id"])
                                 st.rerun()
 
@@ -1133,7 +1182,7 @@ with aba_backend:
                 with c_cms3:
                     nova_taxa = st.number_input("Margem / Taxa Administração (%)", min_value=5, max_value=60, value=int(float(cfg["taxa_administracao"])))
 
-                if st.form_submit_button("💾 Salvar Regras e Atualizar Site", type="primary", use_container_width=True):
+                if st.form_submit_button("💾 Salvar Regras e Atualizar Site", type="primary", width="stretch"):
                     salvar_config("nome_marca", novo_nome_marca)
                     salvar_config("aviso_topo", novo_aviso)
                     salvar_config("slogan", novo_slogan)
@@ -1143,4 +1192,3 @@ with aba_backend:
                     salvar_config("taxa_administracao", nova_taxa)
                     st.success("Regras e configurações atualizadas!")
                     st.rerun()
-                    

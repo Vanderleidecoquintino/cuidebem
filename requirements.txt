@@ -1,5 +1,5 @@
 streamlit
-pandas
-pillow
-fpdf2
 psycopg2-binary
+fpdf2
+pillow
+pandas

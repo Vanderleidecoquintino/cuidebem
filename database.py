@@ -1,7 +1,7 @@
-import os
-import sqlite3
 import hashlib
+import os
 import random
+import sqlite3
 from datetime import datetime
 
 try:
@@ -35,13 +35,20 @@ def _hash_senha(senha):
     return hashlib.sha256(str(senha).encode("utf-8")).hexdigest()
 
 
+def _converter_blobs(d):
+    """Converte qualquer coluna BYTEA (memoryview) do PostgreSQL em bytes puros."""
+    if not d:
+        return d
+    return {k: (bytes(v) if isinstance(v, memoryview) else v) for k, v in d.items()}
+
+
 def _rows_to_dicts(cursor, rows):
     if not rows:
         return []
     if USE_PG:
         cols = [desc[0] for desc in cursor.description]
-        return [dict(zip(cols, r)) for r in rows]
-    return [dict(r) for r in rows]
+        return [_converter_blobs(dict(zip(cols, r))) for r in rows]
+    return [_converter_blobs(dict(r)) for r in rows]
 
 
 def _row_to_dict(cursor, row):
@@ -49,13 +56,15 @@ def _row_to_dict(cursor, row):
         return None
     if USE_PG:
         cols = [desc[0] for desc in cursor.description]
-        return dict(zip(cols, row))
-    return dict(row)
+        return _converter_blobs(dict(zip(cols, row)))
+    return _converter_blobs(dict(row))
 
 
 def _blob(data):
     if data is None:
         return None
+    if isinstance(data, memoryview):
+        data = bytes(data)
     return psycopg2.Binary(data) if USE_PG else sqlite3.Binary(data)
 
 
@@ -157,7 +166,6 @@ def init_db():
         )
     """)
 
-    # Migração segura para bases SQLite antigas (v7 -> v8)
     if not USE_PG:
         cols_existentes = [r[1] for r in cur.execute("PRAGMA table_info(cuidadores)").fetchall()]
         if "categoria_profissional" not in cols_existentes:
@@ -187,7 +195,6 @@ def init_db():
                 (k, v),
             )
 
-    # Seed inicial (apenas se não houver nenhum cuidador cadastrado)
     cur.execute("SELECT COUNT(*) FROM cuidadores")
     total = cur.fetchone()[0]
     if total == 0:

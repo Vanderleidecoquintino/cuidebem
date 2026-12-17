@@ -133,4 +133,3 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     pdf.cell(90, 6, _txt("CuidaBem - Intermediacao"), align="C", new_x="LMARGIN", new_y="NEXT")
 
     return bytes(pdf.output())
-
