@@ -2,6 +2,7 @@ import io
 import random
 import os
 import smtplib
+from urllib.parse import quote_plus
 from email.message import EmailMessage
 from PIL import Image, ImageOps
 import pandas as pd
@@ -13,6 +14,7 @@ from database import (
     salvar_config,
     registrar_conta_cuidador,
     confirmar_codigo_email,
+    ativar_email_manual_admin,
     autenticar_cuidador,
     obter_cuidador_por_id,
     listar_cuidadores,
@@ -20,7 +22,9 @@ from database import (
     atualizar_cuidador_completo_admin,
     excluir_cuidador,
     criar_solicitacao,
+    autenticar_familia,
     listar_solicitacoes,
+    listar_solicitacoes_por_email,
     listar_solicitacoes_do_cuidador,
     atualizar_alocacao_solicitacao,
     registrar_ponto_facial,
@@ -49,6 +53,19 @@ def _to_bytes(data):
     if isinstance(data, bytearray):
         return bytes(data)
     return data
+
+def _formatar_endereco(sol):
+    partes = []
+    if sol.get("endereco_atendimento"):
+        partes.append(sol["endereco_atendimento"])
+    if sol.get("complemento_atendimento"):
+        partes.append(sol["complemento_atendimento"])
+    bai_cid = " - ".join([x for x in [sol.get("bairro_atendimento"), sol.get("cidade_atendimento")] if x])
+    if bai_cid:
+        partes.append(bai_cid)
+    if sol.get("cep_atendimento"):
+        partes.append(f"CEP {sol['cep_atendimento']}")
+    return ", ".join(partes) if partes else f"{sol.get('bairro_atendimento', '')} - {sol.get('cidade_atendimento', '')}"
 
 def processar_imagem_upload(uploaded_file, max_dim=700):
     """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
@@ -255,7 +272,6 @@ aba_inicio, aba_familia, aba_cuidador, aba_iot, aba_backend = st.tabs([
 # ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS
 # ==============================================================================
 with aba_inicio:
-    # 1. FOTO / BANNER DA CAPA NO TOPO (LARGURA TOTAL)
     capa_path = os.path.join("assets", "capa.jpg")
     if os.path.exists(capa_path):
         st.image(capa_path, width="stretch")
@@ -273,7 +289,6 @@ with aba_inicio:
         </div>
         """, unsafe_allow_html=True)
 
-    # 2. BLOCO INSTITUCIONAL E RESTANTE LOGO ABAIXO
     st.markdown(f"""
     <div class="hero-box">
         <div class="hero-badge">GESTÃO COMPLETA E CURADORIA TÉCNICA</div>
@@ -283,12 +298,12 @@ with aba_inicio:
             <span class="trust-pill">✔ Escalas 12h, 24h e Mensal 30 Dias</span>
             <span class="trust-pill">✔ Check-in Facial + GPS</span>
             <span class="trust-pill">✔ Reposição Garantida</span>
-            <span class="trust-pill">✔ Diário de Plantão ao Vivo</span>
+            <span class="trust-pill">✔ Diário de Plantão Privado</span>
         </div>
     </div>
     """, unsafe_allow_html=True)
 
-    st.info("📌 **Acesso Rápido:** Famílias solicitam orçamento e escala na aba **👨‍👩‍👧 Área da Família** | Profissionais criam conta ou fazem check-in facial na aba **🤝 Área do Cuidador**.")
+    st.info("📌 **Acesso Rápido:** Famílias solicitam orçamento e acessam o diário privado na aba **👨‍👩‍👧 Área da Família** | Profissionais criam conta ou fazem check-in facial na aba **🤝 Área do Cuidador**.")
 
     p1, p2, p3 = st.columns(3, gap="medium")
     with p1:
@@ -347,7 +362,7 @@ with aba_inicio:
                         st.caption(c["curso_info"])
 
 # ==============================================================================
-# ABA 2: ÁREA DA FAMÍLIA
+# ABA 2: ÁREA DA FAMÍLIA (COM ENDEREÇO COMPLETO, FICHA DO PACIENTE E LOGIN PRIVADO)
 # ==============================================================================
 with aba_familia:
     st.subheader("Passo 1: Triagem & Simulador de Escala")
@@ -420,7 +435,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
         valor_unitario_cliente = round(valor_total_cliente / qtd_plantoes, 2)
 
         st.divider()
-        st.subheader("Passo 2: Dimensionamento da Equipe & Orçamento")
+        st.subheader("Passo 2: Dimensionamento, Endereço Completo & Cadastro da Família")
         with st.container(border=True):
             oc1, oc2, oc3, oc4 = st.columns(4)
             oc1.metric("Equipe Dimensionada", f"{qtd_profissionais} Cuidador(es)")
@@ -429,18 +444,50 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
             oc4.metric("Investimento Total", f"R$ {valor_total_cliente:.2f}")
             st.info(f"""📋 **Como funciona esta escala:** {explicacao_escala}
 
-🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital e substituição garantida em caso de imprevistos.""")
+🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital privado e substituição garantida em caso de imprevistos.""")
 
             with st.form("form_solicitar_atendimento"):
-                st.markdown("#### Solicitar Atendimento à Coordenação CuidaBem")
+                st.markdown("#### 2.1 Dados do Responsável & Acesso Privado (Login da Família)")
+                st.caption("Seu e-mail e senha serão usados para acompanhar o diário, check-in facial e contrato — ninguém mais terá acesso aos dados do paciente.")
                 fc1, fc2 = st.columns(2)
                 with fc1:
                     fam_nome = st.text_input("Nome completo do(a) Responsável *")
                     fam_cpf = st.text_input("CPF do(a) Responsável *", placeholder="000.000.000-00")
+                    fam_email = st.text_input("E-mail do(a) Responsável (será seu login) *", placeholder="familia@exemplo.com")
+                    fam_senha = st.text_input("Crie uma senha de acesso (mín. 6 caracteres) *", type="password")
                 with fc2:
+                    fam_parentesco = st.text_input("Parentesco com o paciente", placeholder="Ex: Filho(a), Cônjuge, Neto(a)")
                     fam_tel = st.text_input("WhatsApp para contato *", placeholder="(11) 99999-9999")
+                    contato_emerg = st.text_input("Contato de emergência secundário", placeholder="Nome + telefone (outro familiar/vizinho)")
+                    fam_senha_conf = st.text_input("Confirme sua senha *", type="password")
+
+                st.divider()
+                st.markdown("#### 2.2 Endereço Completo do Local de Atendimento")
+                e1, e2 = st.columns([2.5, 1])
+                with e1:
+                    end_rua = st.text_input("Rua / Avenida e Número *", placeholder="Ex: Rua das Flores, 120")
+                with e2:
+                    end_cep = st.text_input("CEP *", placeholder="09910-000")
+                e3, e4 = st.columns(2)
+                with e3:
+                    end_comp = st.text_input("Complemento / Apto / Bloco", placeholder="Ex: Casa 2 / Apto 41 Bloco B")
+                with e4:
+                    end_ref = st.text_input("Ponto de referência / Regras da portaria", placeholder="Ex: Portão azul, portaria pede RG, tem cachorro")
+
+                st.divider()
+                st.markdown("#### 2.3 Ficha de Identificação & Foto do Paciente (Privada)")
+                st.caption("Visível apenas para você (logado), para o cuidador escalado e para a coordenação CuidaBem.")
+                pf1, pf2 = st.columns(2)
+                with pf1:
                     pac_nome = st.text_input("Nome do(a) Paciente *", value="Dona Helena")
+                    pac_idade = st.text_input("Idade ou Data de Nascimento", placeholder="Ex: 82 anos")
                     data_ini = st.date_input("Data prevista de início *", value=date.today())
+                with pf2:
+                    pac_alergias = st.text_input("Alergias / Restrições alimentares", placeholder="Ex: Dipirona, látex, intolerância à lactose")
+                    pac_equip = st.text_input("Equipamentos em uso", placeholder="Ex: Cadeira de rodas, andador, cama hospitalar")
+                    plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
+
+                pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
 
                 necessidades = []
                 if rotina_alzheimer:
@@ -451,10 +498,15 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                     necessidades.append("Medicação via oral prescrita")
                 obs_triagem = f"{tipo_atendimento} | " + (", ".join(necessidades) if necessidades else "Acompanhamento diário")
 
-                if st.form_submit_button("✅ Enviar Solicitação para Alocação de Equipe", type="primary", width="stretch"):
-                    if not fam_nome or not fam_cpf or not fam_tel or not pac_nome:
-                        st.error("Preencha todos os campos obrigatórios (*).")
+                if st.form_submit_button("✅ Enviar Solicitação e Criar Meu Acesso Privado", type="primary", width="stretch"):
+                    if not fam_nome or not fam_cpf or not fam_tel or not fam_email or not fam_senha or not pac_nome or not end_rua or not end_cep:
+                        st.error("Preencha todos os campos obrigatórios marcados com * (incluindo e-mail, senha e endereço completo).")
+                    elif len(fam_senha) < 6:
+                        st.error("A senha deve ter pelo menos 6 caracteres.")
+                    elif fam_senha != fam_senha_conf:
+                        st.error("A confirmação de senha não confere.")
                     else:
+                        pac_foto_bytes = processar_imagem_upload(pac_foto_up) if pac_foto_up else None
                         sid = criar_solicitacao(
                             familia_nome=fam_nome,
                             familia_cpf=fam_cpf,
@@ -470,18 +522,85 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                             taxa_agencia_valor=taxa_agencia_valor,
                             valor_total_cliente=valor_total_cliente,
                             observacoes_triagem=obs_triagem,
+                            familia_email=fam_email,
+                            familia_senha=fam_senha,
+                            parentesco_responsavel=fam_parentesco,
+                            cep_atendimento=end_cep,
+                            endereco_atendimento=end_rua,
+                            complemento_atendimento=end_comp,
+                            referencia_acesso=end_ref,
+                            paciente_idade=pac_idade,
+                            paciente_alergias=pac_alergias,
+                            paciente_equipamentos=pac_equip,
+                            contato_emergencia=contato_emerg,
+                            plano_saude_ref=plano_ref,
+                            paciente_foto_bytes=pac_foto_bytes,
                         )
-                        st.success(f"Solicitação **#{sid:04d}** recebida com sucesso! Nossa coordenação já recebeu seu pedido no Back-end para indicar os {qtd_profissionais} cuidadores disponíveis.")
+                        st.session_state["familia_email_logado"] = fam_email.strip().lower()
+                        st.success(f"Solicitação **#{sid:04d}** enviada! Seu acesso privado foi criado e você já está logado(a) logo abaixo no **Passo 3**.")
 
-        st.divider()
-        st.subheader("Passo 3: Acompanhamento ao Vivo (Diário & Presença na Residência)")
-        solicitacoes_ativas = listar_solicitacoes()
-        if solicitacoes_ativas:
+    # ==========================================================================
+    # PASSO 3: ÁREA PRIVADA DA FAMÍLIA (EXIGE LOGIN — ZERO EXPOSIÇÃO PÚBLICA)
+    # ==========================================================================
+    st.divider()
+    st.subheader("Passo 3: Acompanhamento ao Vivo (Acesso Privado da Família)")
+
+    if "familia_email_logado" not in st.session_state:
+        st.session_state["familia_email_logado"] = None
+
+    if not st.session_state["familia_email_logado"]:
+        with st.container(border=True):
+            st.markdown("#### 🔒 Entre para ver apenas os seus contratos, diário e check-in facial")
+            st.caption("Por segurança e privacidade (LGPD), os contratos não ficam públicos.")
+            fl1, fl2 = st.columns(2)
+            with fl1:
+                fam_login_email = st.text_input("E-mail cadastrado na solicitação:", key="fam_login_email")
+            with fl2:
+                fam_login_senha = st.text_input("Sua senha:", type="password", key="fam_login_senha")
+
+            if st.button("Entrar na Área da Família", type="primary", width="stretch", key="btn_fam_login"):
+                sols_ok, msg_f = autenticar_familia(fam_login_email, fam_login_senha)
+                if sols_ok:
+                    st.session_state["familia_email_logado"] = fam_login_email.strip().lower()
+                    st.rerun()
+                else:
+                    st.error(msg_f)
+    else:
+        ft1, ft2 = st.columns([4, 1])
+        with ft1:
+            st.success(f"🔒 Conectado como **`{st.session_state['familia_email_logado']}`**")
+        with ft2:
+            if st.button("Sair", width="stretch", key="btn_fam_logout"):
+                st.session_state["familia_email_logado"] = None
+                st.rerun()
+
+        minhas_sols = listar_solicitacoes_por_email(st.session_state["familia_email_logado"])
+        if not minhas_sols:
+            st.info("Nenhuma solicitação vinculada a este e-mail.")
+        else:
             sol_sel = st.selectbox(
-                "Selecione o atendimento para visualizar o diário e confirmações de chegada:",
-                options=solicitacoes_ativas,
+                "Selecione o seu atendimento:",
+                options=minhas_sols,
                 format_func=lambda x: f"Contrato #{x['id']:04d} — Paciente: {x['paciente_nome']} ({x['status_solicitacao']})",
             )
+            with st.container(border=True):
+                pf_a, pf_b = st.columns([1, 3])
+                with pf_a:
+                    foto_pac = _to_bytes(sol_sel.get("paciente_foto_bytes"))
+                    if foto_pac:
+                        st.image(foto_pac, width="stretch", caption=sol_sel["paciente_nome"])
+                    else:
+                        st.info("Sem foto cadastrada")
+                with pf_b:
+                    st.markdown(f"**Paciente:** {sol_sel['paciente_nome']} ({sol_sel.get('paciente_idade') or 'idade não informada'})")
+                    st.markdown(f"**Endereço do atendimento:** {_formatar_endereco(sol_sel)}")
+                    if sol_sel.get("referencia_acesso"):
+                        st.caption(f"Portaria / Referência: {sol_sel['referencia_acesso']}")
+                    if sol_sel.get("paciente_alergias"):
+                        st.warning(f"⚠️ **Alergias / Restrições:** {sol_sel['paciente_alergias']}")
+                    if sol_sel.get("paciente_equipamentos"):
+                        st.write(f"**Equipamentos:** {sol_sel['paciente_equipamentos']}")
+
             escalados = obter_cuidadores_por_ids(sol_sel.get("cuidadores_alocados", ""))
             if escalados:
                 nomes_eq = ", ".join(c["nome"] for c in escalados)
@@ -691,17 +810,40 @@ Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus ce
 No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
             else:
                 st.subheader("📸 Check-in / Check-out Facial & Diário dos Meus Plantões")
-                c_p1, c_p2 = st.columns(2, gap="large")
+                sol_atual = st.selectbox(
+                    "Selecione seu atendimento escalado:",
+                    options=meus_contratos,
+                    format_func=lambda x: f"Contrato #{x['id']:04d} — Paciente: {x['paciente_nome']} ({x['bairro_atendimento']})",
+                    key="sol_ponto_priv",
+                )
 
+                # Ficha rápida do paciente + endereço com link Google Maps
+                end_completo_c = _formatar_endereco(sol_atual)
+                maps_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(end_completo_c)}"
+                with st.container(border=True):
+                    fc_a, fc_b = st.columns([1, 3.2])
+                    with fc_a:
+                        foto_pac_c = _to_bytes(sol_atual.get("paciente_foto_bytes"))
+                        if foto_pac_c:
+                            st.image(foto_pac_c, width="stretch", caption=sol_atual["paciente_nome"])
+                        else:
+                            st.info("Sem foto do paciente")
+                    with fc_b:
+                        st.markdown(f"#### Paciente: {sol_atual['paciente_nome']} ({sol_atual.get('paciente_idade') or '-'})")
+                        st.write(f"📍 **Endereço:** {end_completo_c} &nbsp;|&nbsp; [🗺️ Abrir rota no Google Maps]({maps_url})")
+                        if sol_atual.get("referencia_acesso"):
+                            st.caption(f"Portaria / Referência: {sol_atual['referencia_acesso']}")
+                        if sol_atual.get("paciente_alergias"):
+                            st.error(f"⚠️ **ATENÇÃO — Alergias/Restrições:** {sol_atual['paciente_alergias']}")
+                        if sol_atual.get("paciente_equipamentos"):
+                            st.write(f"🛏️ **Equipamentos:** {sol_atual['paciente_equipamentos']}")
+                        if sol_atual.get("contato_emergencia"):
+                            st.write(f"🚨 **Emergência:** {sol_atual['contato_emergencia']} | **Plano/Hosp.:** {sol_atual.get('plano_saude_ref') or '-'}")
+
+                c_p1, c_p2 = st.columns(2, gap="large")
                 with c_p1:
                     with st.container(border=True):
                         st.markdown("#### 1. Registro de Presença (Biometria Facial + GPS)")
-                        sol_atual = st.selectbox(
-                            "Selecione seu atendimento escalado:",
-                            options=meus_contratos,
-                            format_func=lambda x: f"Contrato #{x['id']:04d} — Paciente: {x['paciente_nome']} ({x['bairro_atendimento']})",
-                            key="sol_ponto_priv",
-                        )
                         tipo_ponto = st.radio(
                             "Tipo de registro:",
                             ["Check-in (Início do Plantão)", "Check-out (Encerramento do Plantão)"],
@@ -709,7 +851,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         )
                         gps_info = st.text_input(
                             "Localização / Endereço de referência (GPS):",
-                            placeholder="Ex: Rua das Flores, 120 - Centro, Diadema",
+                            value=end_completo_c,
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
                         st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
@@ -723,7 +865,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                     solicitacao_id=sol_atual["id"],
                                     cuidador_id=cuidador_logado["id"],
                                     tipo_registro=tipo_ponto,
-                                    localizacao_gps=gps_info or f"{sol_atual['bairro_atendimento']} - {sol_atual['cidade_atendimento']}",
+                                    localizacao_gps=gps_info or end_completo_c,
                                     selfie_bytes=selfie_foto.getvalue(),
                                     observacao=obs_ponto or "Registro confirmado dentro do horário.",
                                 )
@@ -769,7 +911,7 @@ with aba_iot:
         return {
             "device_id": "ESP32-QUARTO-01",
             "paciente": paciente,
-            "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S") if "datetime" in globals() else date.today().strftime("%d/%m/%Y"),
+            "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
             "ambiente": {
                 "temperatura_c": round(temp, 1),
                 "umidade_pct": int(umidade),
@@ -941,7 +1083,15 @@ with aba_backend:
                         with s1:
                             st.markdown(f"### Solicitação #{sol['id']:04d} — `{sol['status_solicitacao'].upper()}`")
                             st.write(f"**Família:** {sol['familia_nome']} | **CPF:** {sol['familia_cpf']} | **WhatsApp:** {sol['familia_telefone']}")
-                            st.write(f"**Paciente:** {sol['paciente_nome']} | **Local:** {sol['cidade_atendimento']} - {sol['bairro_atendimento']}")
+                            if sol.get("familia_email"):
+                                st.write(f"**E-mail (Login Família):** `{sol['familia_email']}` | **Emergência:** {sol.get('contato_emergencia') or '-'}")
+                            st.write(f"**Paciente:** {sol['paciente_nome']} ({sol.get('paciente_idade') or '-'})")
+                            foto_p_adm = _to_bytes(sol.get("paciente_foto_bytes"))
+                            if foto_p_adm:
+                                st.image(foto_p_adm, width=120, caption=sol["paciente_nome"])
+                            st.write(f"**Endereço:** {_formatar_endereco(sol)}")
+                            if sol.get("paciente_alergias"):
+                                st.warning(f"⚠️ **Alergias:** {sol['paciente_alergias']}")
                             st.write(f"**Plano:** {sol['modalidade']} (Início: {sol['data_inicio']})")
                             st.write(f"**Dimensionamento:** `{sol['qtd_profissionais']} cuidador(es)` | `{sol['qtd_plantoes']} plantões`")
                             st.write(f"**Financeiro:** Cliente paga **R$ {sol['valor_total_cliente']:.2f}** | Repasse equipe: **R$ {sol['valor_repasse_total']:.2f}** | **Lucro Agência: R$ {sol['taxa_agencia_valor']:.2f}**")
@@ -1037,7 +1187,12 @@ with aba_backend:
                         st.markdown(f"#### #{p['id']} — {p['nome']} (`{p['status'].upper()}`) — {verif_txt}")
                         st.caption(f"E-mail: {p.get('email', '-')} | CPF: {p['cpf']}")
 
-                        # Checklist visual dos 4 documentos
+                        if not p.get("email_verificado"):
+                            if st.button("✅ Ativar e-mail manualmente", key=f"act_mail_{p['id']}"):
+                                ativar_email_manual_admin(p["id"])
+                                st.success("E-mail ativado!")
+                                st.rerun()
+
                         st_rg = "✅ RG/CPF" if p.get("doc_rg_bytes") else "❌ RG/CPF"
                         st_end = "✅ Endereço" if p.get("doc_endereco_bytes") else "❌ Endereço"
                         st_ant = "✅ Antecedentes" if p.get("doc_antecedentes_bytes") else "❌ Antecedentes"

@@ -35,21 +35,47 @@ def gerar_contrato_agencia_pdf(solicitacao, cuidadores_escalados):
     pdf.set_auto_page_break(auto=True, margin=18)
     pdf.add_page()
 
-    # Dados da Solicitação / Família
+    # Dados da Solicitação / Família / Endereço Completo
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(27, 73, 101)
-    pdf.cell(0, 7, _txt("1. DADOS DA CONTRATANTE (FAMILIA) E DO PACIENTE"), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, _txt("1. DADOS DA CONTRATANTE (FAMILIA), PACIENTE E LOCAL DO ATENDIMENTO"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(30, 30, 30)
 
     sid = solicitacao.get("id", "-")
+    parentesco = (solicitacao.get("parentesco_responsavel") or "").strip()
+    par_txt = f" ({parentesco})" if parentesco else ""
+    email_fam = (solicitacao.get("familia_email") or "-").strip() or "-"
+    end_rua = (solicitacao.get("endereco_atendimento") or "").strip()
+    end_comp = (solicitacao.get("complemento_atendimento") or "").strip()
+    end_cep = (solicitacao.get("cep_atendimento") or "").strip()
+    ref_acesso = (solicitacao.get("referencia_acesso") or "").strip()
+
+    linha_endereco = f"{end_rua}" if end_rua else "Nao informado"
+    if end_comp:
+        linha_endereco += f" - {end_comp}"
+    linha_endereco += f" | {solicitacao.get('bairro_atendimento', '-')}, {solicitacao.get('cidade_atendimento', '-')}"
+    if end_cep:
+        linha_endereco += f" | CEP: {end_cep}"
+
+    idade_pac = (solicitacao.get("paciente_idade") or "").strip()
+    idade_txt = f" ({idade_pac})" if idade_pac else ""
+    alergias = (solicitacao.get("paciente_alergias") or "").strip() or "Nenhuma informada"
+    equip = (solicitacao.get("paciente_equipamentos") or "").strip() or "Nenhum informado"
+    emerg = (solicitacao.get("contato_emergencia") or "").strip() or "-"
+    plano_ref = (solicitacao.get("plano_saude_ref") or "").strip() or "-"
+
     pdf.multi_cell(0, 6, _txt(
         f"Protocolo: #{sid}\n"
-        f"Contratante: {solicitacao.get('familia_nome', '-')} | CPF: {solicitacao.get('familia_cpf', '-')}\n"
-        f"Telefone/WhatsApp: {solicitacao.get('familia_telefone', '-')}\n"
-        f"Paciente: {solicitacao.get('paciente_nome', '-')}\n"
-        f"Local de Atendimento: {solicitacao.get('bairro_atendimento', '-')}, {solicitacao.get('cidade_atendimento', '-')}\n"
-        f"Modalidade: {solicitacao.get('modalidade', '-')} | Inicio: {solicitacao.get('data_inicio', '-')}\n"
+        f"Contratante: {solicitacao.get('familia_nome', '-')}{par_txt} | CPF: {solicitacao.get('familia_cpf', '-')}\n"
+        f"E-mail: {email_fam} | WhatsApp: {solicitacao.get('familia_telefone', '-')}\n"
+        f"Contato de Emergencia: {emerg}\n"
+        f"Paciente: {solicitacao.get('paciente_nome', '-')}{idade_txt}\n"
+        f"Alergias / Restricoes: {alergias}\n"
+        f"Equipamentos em uso: {equip} | Plano/Hospital ref.: {plano_ref}\n"
+        f"Endereco do Atendimento: {linha_endereco}\n"
+        + (f"Ponto de referencia / Portaria: {ref_acesso}\n" if ref_acesso else "")
+        + f"Modalidade: {solicitacao.get('modalidade', '-')} | Inicio: {solicitacao.get('data_inicio', '-')}\n"
         f"Quantidade de Plantoes: {solicitacao.get('qtd_plantoes', 1)} | Profissionais Escalados: {solicitacao.get('qtd_profissionais', 1)}"
     ))
     pdf.ln(3)

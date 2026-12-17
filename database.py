@@ -68,6 +68,62 @@ def _blob(data):
     return psycopg2.Binary(data) if USE_PG else sqlite3.Binary(data)
 
 
+def _garantir_colunas_pg(cur):
+    """Garante de forma segura que colunas novas da v8.3 existam no PostgreSQL/Supabase."""
+    novas_solicitacoes = [
+        ("familia_email", "TEXT DEFAULT ''"),
+        ("familia_senha_hash", "TEXT DEFAULT ''"),
+        ("parentesco_responsavel", "TEXT DEFAULT ''"),
+        ("cep_atendimento", "TEXT DEFAULT ''"),
+        ("endereco_atendimento", "TEXT DEFAULT ''"),
+        ("complemento_atendimento", "TEXT DEFAULT ''"),
+        ("referencia_acesso", "TEXT DEFAULT ''"),
+        ("paciente_idade", "TEXT DEFAULT ''"),
+        ("paciente_alergias", "TEXT DEFAULT ''"),
+        ("paciente_equipamentos", "TEXT DEFAULT ''"),
+        ("contato_emergencia", "TEXT DEFAULT ''"),
+        ("plano_saude_ref", "TEXT DEFAULT ''"),
+        ("paciente_foto_bytes", "BYTEA"),
+    ]
+    for col, tipo in novas_solicitacoes:
+        cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS {col} {tipo}")
+
+    novas_cuidadores = [
+        ("categoria_profissional", "TEXT DEFAULT 'Cuidador (CBO 5162-10)'"),
+        ("coren_numero", "TEXT DEFAULT ''"),
+    ]
+    for col, tipo in novas_cuidadores:
+        cur.execute(f"ALTER TABLE cuidadores ADD COLUMN IF NOT EXISTS {col} {tipo}")
+
+
+def _garantir_colunas_sqlite(cur):
+    cols_c = [r[1] for r in cur.execute("PRAGMA table_info(cuidadores)").fetchall()]
+    if "categoria_profissional" not in cols_c:
+        cur.execute("ALTER TABLE cuidadores ADD COLUMN categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)'")
+    if "coren_numero" not in cols_c:
+        cur.execute("ALTER TABLE cuidadores ADD COLUMN coren_numero TEXT DEFAULT ''")
+
+    cols_s = [r[1] for r in cur.execute("PRAGMA table_info(solicitacoes)").fetchall()]
+    novas_s = [
+        ("familia_email", "TEXT DEFAULT ''"),
+        ("familia_senha_hash", "TEXT DEFAULT ''"),
+        ("parentesco_responsavel", "TEXT DEFAULT ''"),
+        ("cep_atendimento", "TEXT DEFAULT ''"),
+        ("endereco_atendimento", "TEXT DEFAULT ''"),
+        ("complemento_atendimento", "TEXT DEFAULT ''"),
+        ("referencia_acesso", "TEXT DEFAULT ''"),
+        ("paciente_idade", "TEXT DEFAULT ''"),
+        ("paciente_alergias", "TEXT DEFAULT ''"),
+        ("paciente_equipamentos", "TEXT DEFAULT ''"),
+        ("contato_emergencia", "TEXT DEFAULT ''"),
+        ("plano_saude_ref", "TEXT DEFAULT ''"),
+        ("paciente_foto_bytes", "BLOB"),
+    ]
+    for col, tipo in novas_s:
+        if col not in cols_s:
+            cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN {col} {tipo}")
+
+
 def init_db():
     conn = _get_conn()
     cur = conn.cursor()
@@ -75,7 +131,7 @@ def init_db():
     pk = "SERIAL PRIMARY KEY" if USE_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
     blob_t = "BYTEA" if USE_PG else "BLOB"
 
-    cur.execute(f"""
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS configs (
             chave TEXT PRIMARY KEY,
             valor TEXT
@@ -124,9 +180,22 @@ def init_db():
             familia_nome TEXT,
             familia_cpf TEXT,
             familia_telefone TEXT,
+            familia_email TEXT DEFAULT '',
+            familia_senha_hash TEXT DEFAULT '',
+            parentesco_responsavel TEXT DEFAULT '',
             cidade_atendimento TEXT,
             bairro_atendimento TEXT,
+            cep_atendimento TEXT DEFAULT '',
+            endereco_atendimento TEXT DEFAULT '',
+            complemento_atendimento TEXT DEFAULT '',
+            referencia_acesso TEXT DEFAULT '',
             paciente_nome TEXT,
+            paciente_idade TEXT DEFAULT '',
+            paciente_alergias TEXT DEFAULT '',
+            paciente_equipamentos TEXT DEFAULT '',
+            contato_emergencia TEXT DEFAULT '',
+            plano_saude_ref TEXT DEFAULT '',
+            paciente_foto_bytes {blob_t},
             modalidade TEXT,
             qtd_plantoes INTEGER,
             qtd_profissionais INTEGER,
@@ -166,12 +235,10 @@ def init_db():
         )
     """)
 
-    if not USE_PG:
-        cols_existentes = [r[1] for r in cur.execute("PRAGMA table_info(cuidadores)").fetchall()]
-        if "categoria_profissional" not in cols_existentes:
-            cur.execute("ALTER TABLE cuidadores ADD COLUMN categoria_profissional TEXT DEFAULT 'Cuidador (CBO 5162-10)'")
-        if "coren_numero" not in cols_existentes:
-            cur.execute("ALTER TABLE cuidadores ADD COLUMN coren_numero TEXT DEFAULT ''")
+    if USE_PG:
+        _garantir_colunas_pg(cur)
+    else:
+        _garantir_colunas_sqlite(cur)
 
     defaults = {
         "nome_marca": "CuidaBem",
@@ -323,6 +390,15 @@ def confirmar_codigo_email(email, codigo):
     return True, "E-mail verificado com sucesso! Agora você já pode fazer login."
 
 
+def ativar_email_manual_admin(cuidador_id):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"UPDATE cuidadores SET email_verificado = 1 WHERE id = {p}", (cuidador_id,))
+    conn.commit()
+    conn.close()
+
+
 def autenticar_cuidador(email, senha):
     p = _ph()
     conn = _get_conn()
@@ -382,6 +458,7 @@ def atualizar_cuidador_completo_admin(
     nova_foto_bytes=None, novo_rg=None, novo_endereco=None,
     novo_antecedentes=None, novo_certificado=None,
     categoria_profissional=None, coren_numero=None,
+    email_verificado=None,
 ):
     p = _ph()
     conn = _get_conn()
@@ -402,6 +479,8 @@ def atualizar_cuidador_completo_admin(
         cur.execute(f"UPDATE cuidadores SET categoria_profissional = {p} WHERE id = {p}", (categoria_profissional, cuidador_id))
     if coren_numero is not None:
         cur.execute(f"UPDATE cuidadores SET coren_numero = {p} WHERE id = {p}", (coren_numero, cuidador_id))
+    if email_verificado is not None:
+        cur.execute(f"UPDATE cuidadores SET email_verificado = {p} WHERE id = {p}", (1 if email_verificado else 0, cuidador_id))
     if nova_foto_bytes:
         cur.execute(f"UPDATE cuidadores SET foto_bytes = {p} WHERE id = {p}", (_blob(nova_foto_bytes), cuidador_id))
     if novo_rg:
@@ -430,50 +509,94 @@ def criar_solicitacao(
     bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
     qtd_profissionais, data_inicio, valor_repasse_total,
     taxa_agencia_valor, valor_total_cliente, observacoes_triagem,
+    familia_email="", familia_senha="", parentesco_responsavel="",
+    cep_atendimento="", endereco_atendimento="", complemento_atendimento="",
+    referencia_acesso="", paciente_idade="", paciente_alergias="",
+    paciente_equipamentos="", contato_emergencia="", plano_saude_ref="",
+    paciente_foto_bytes=None,
 ):
     p = _ph()
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    email_norm = (familia_email or "").strip().lower()
+    senha_hash = _hash_senha(familia_senha) if familia_senha else ""
     conn = _get_conn()
     cur = conn.cursor()
+    valores = (
+        familia_nome, familia_cpf, familia_telefone, email_norm, senha_hash,
+        parentesco_responsavel, cidade_atendimento, bairro_atendimento,
+        cep_atendimento, endereco_atendimento, complemento_atendimento,
+        referencia_acesso, paciente_nome, paciente_idade, paciente_alergias,
+        paciente_equipamentos, contato_emergencia, plano_saude_ref,
+        _blob(paciente_foto_bytes), modalidade, qtd_plantoes, qtd_profissionais,
+        data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente,
+        observacoes_triagem, agora,
+    )
+    sql_cols = """
+        familia_nome, familia_cpf, familia_telefone, familia_email, familia_senha_hash,
+        parentesco_responsavel, cidade_atendimento, bairro_atendimento,
+        cep_atendimento, endereco_atendimento, complemento_atendimento,
+        referencia_acesso, paciente_nome, paciente_idade, paciente_alergias,
+        paciente_equipamentos, contato_emergencia, plano_saude_ref,
+        paciente_foto_bytes, modalidade, qtd_plantoes, qtd_profissionais,
+        data_inicio, valor_repasse_total, taxa_agencia_valor, valor_total_cliente,
+        observacoes_triagem, criado_em
+    """
     if USE_PG:
         cur.execute(f"""
-            INSERT INTO solicitacoes (
-                familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-                bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-                qtd_profissionais, data_inicio, valor_repasse_total,
-                taxa_agencia_valor, valor_total_cliente, observacoes_triagem, criado_em
-            ) VALUES ({', '.join([p]*15)}) RETURNING id
-        """, (
-            familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-            bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-            qtd_profissionais, data_inicio, valor_repasse_total,
-            taxa_agencia_valor, valor_total_cliente, observacoes_triagem, agora,
-        ))
+            INSERT INTO solicitacoes ({sql_cols})
+            VALUES ({', '.join([p]*len(valores))}) RETURNING id
+        """, valores)
         sid = cur.fetchone()[0]
     else:
         cur.execute(f"""
-            INSERT INTO solicitacoes (
-                familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-                bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-                qtd_profissionais, data_inicio, valor_repasse_total,
-                taxa_agencia_valor, valor_total_cliente, observacoes_triagem, criado_em
-            ) VALUES ({', '.join([p]*15)})
-        """, (
-            familia_nome, familia_cpf, familia_telefone, cidade_atendimento,
-            bairro_atendimento, paciente_nome, modalidade, qtd_plantoes,
-            qtd_profissionais, data_inicio, valor_repasse_total,
-            taxa_agencia_valor, valor_total_cliente, observacoes_triagem, agora,
-        ))
+            INSERT INTO solicitacoes ({sql_cols})
+            VALUES ({', '.join([p]*len(valores))})
+        """, valores)
         sid = cur.lastrowid
     conn.commit()
     conn.close()
     return sid
 
 
+def autenticar_familia(email, senha):
+    email_norm = (email or "").strip().lower()
+    if not email_norm or not senha:
+        return [], "Informe e-mail e senha."
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"SELECT * FROM solicitacoes WHERE LOWER(familia_email) = {p} ORDER BY id DESC",
+        (email_norm,),
+    )
+    rows = _rows_to_dicts(cur, cur.fetchall())
+    conn.close()
+    if not rows:
+        return [], "Nenhuma conta/solicitação encontrada para este e-mail."
+    h = _hash_senha(senha)
+    validas = [r for r in rows if r.get("familia_senha_hash") == h]
+    if not validas:
+        return [], "Senha incorreta para este e-mail."
+    return validas, "OK"
+
+
 def listar_solicitacoes():
     conn = _get_conn()
     cur = conn.cursor()
     cur.execute("SELECT * FROM solicitacoes ORDER BY id DESC")
+    rows = _rows_to_dicts(cur, cur.fetchall())
+    conn.close()
+    return rows
+
+
+def listar_solicitacoes_por_email(email):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"SELECT * FROM solicitacoes WHERE LOWER(familia_email) = {p} ORDER BY id DESC",
+        ((email or "").strip().lower(),),
+    )
     rows = _rows_to_dicts(cur, cur.fetchall())
     conn.close()
     return rows
