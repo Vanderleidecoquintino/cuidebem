@@ -42,6 +42,10 @@ from database import (
     registrar_ocorrencia_plantao,
     listar_ocorrencias_plantao,
     excluir_ocorrencia_plantao,
+    gerar_agenda_plantoes_contrato,
+    listar_agenda_plantoes,
+    atualizar_status_dia_agenda,
+    marcar_checkout_na_agenda,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -426,6 +430,7 @@ with aba_familia:
                         "Plano / Modalidade de Cobertura *",
                         [
                             "Pacote Mensal Integral 30 dias / 24h (Escala 12x36 - 4 Cuidadores)",
+                            "Pacote Mensal 30 dias / 24h (Escala 24x24 - 2 Cuidadores)",
                             "Pacote Mensal Diurno ou Noturno 30 dias / 12h (Escala 12x36 - 2 Cuidadores)",
                             "Pacote Semanal 7 dias / 24h (14 Plantões de 12h - 2 a 4 Cuidadores)",
                             "Plantão Avulso 24h (2 Plantões de 12h - 2 Cuidadores)",
@@ -454,7 +459,11 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                 valor_base_repasse = float(cfg.get("valor_base_plantao_12h", 170))
                 taxa_adm_pct = float(cfg.get("taxa_administracao", 25))
 
-                if "30 dias / 24h" in modalidade:
+                if "24x24" in modalidade:
+                    qtd_plantoes = 30
+                    qtd_profissionais = 2
+                    explicacao_escala = "30 plantões de 24h no mês (equivalentes a 60 turnos de 12h), operados por **2 cuidadores em revezamento 24x24** (trabalha 24h e folga 24h — 15 plantões/mês por profissional)."
+                elif "30 dias / 24h" in modalidade:
                     qtd_plantoes = 60
                     qtd_profissionais = 4
                     explicacao_escala = "60 plantões de 12h no mês, operados por **4 cuidadores em revezamento 12x36** (2 no turno diurno e 2 no turno noturno), garantindo descanso seguro e zero sobrecarga."
@@ -475,7 +484,8 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                     qtd_profissionais = 1
                     explicacao_escala = "1 plantão de 12h com 1 profissional designado pela coordenação."
 
-                repasse_total = round(qtd_plantoes * valor_base_repasse, 2)
+                fator_turno = 2.0 if "24x24" in modalidade else 1.0
+                repasse_total = round(qtd_plantoes * valor_base_repasse * fator_turno, 2)
                 fator = max(0.1, 1.0 - (taxa_adm_pct / 100.0))
                 valor_total_cliente = round(repasse_total / fator, 2)
                 taxa_agencia_valor = round(valor_total_cliente - repasse_total, 2)
@@ -856,7 +866,80 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         st.success("Chave Pix salva com sucesso!")
                         st.rerun()
 
-                st.subheader("📅 Minha Agenda / Cronograma de Plantões")
+                st.subheader("📅 Minha Agenda Interativa (12x36 / 24x24) & Previsão de Pix")
+                sol_ag_sel = st.selectbox(
+                    "Selecione o contrato para ver suas datas e saldo a receber:",
+                    options=meus_contratos,
+                    format_func=lambda x: f"Contrato #{x['id']:04d} — {x.get('paciente_nome','-')} ({x.get('modalidade','')})",
+                    key="cuid_sel_contrato_agenda",
+                )
+                mod_ag = str(sol_ag_sel.get("modalidade") or "")
+                q_plan_tot = max(1, int(sol_ag_sel.get("qtd_plantoes") or 1))
+                q_prof_tot = max(1, int(sol_ag_sel.get("qtd_profissionais") or 1))
+                q_plan_cuid = max(1, q_plan_tot // q_prof_tot)
+                val_rep_tot = float(sol_ag_sel.get("valor_repasse_total") or 0.0)
+                val_por_plantao = round(val_rep_tot / q_plan_tot, 2) if val_rep_tot > 0 else float(cuidador_logado.get("valor_repasse_plantao") or 170.0)
+
+                agenda_dias = listar_agenda_plantoes(sol_ag_sel["id"], cuidador_logado["id"])
+                if not agenda_dias:
+                    gerar_agenda_plantoes_contrato(
+                        sol_ag_sel["id"],
+                        cuidador_logado["id"],
+                        sol_ag_sel.get("data_inicio") or datetime.now().strftime("%d/%m/%Y"),
+                        mod_ag,
+                        qtd_plantoes_cuidador=q_plan_cuid,
+                        valor_plantao=val_por_plantao,
+                    )
+                    agenda_dias = listar_agenda_plantoes(sol_ag_sel["id"], cuidador_logado["id"])
+
+                qtd_cumpridos = sum(1 for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                qtd_total_ag = len(agenda_dias)
+                saldo_base = sum(float(d.get("valor_plantao") or val_por_plantao) for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                ocs_cuid = [o for o in listar_ocorrencias_plantao(sol_ag_sel["id"]) if int(o.get("cuidador_id") or 0) == int(cuidador_logado["id"])]
+                ajuste_ocs = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_cuid)
+                saldo_liquido = max(0.0, saldo_base + ajuste_ocs)
+
+                with st.container(border=True):
+                    ma1, ma2, ma3 = st.columns(3)
+                    ma1.metric("Plantões Cumpridos", f"{qtd_cumpridos} / {qtd_total_ag}")
+                    ma2.metric("Valor por Plantão", f"R$ {val_por_plantao:.2f}")
+                    ma3.metric("Saldo Acumulado (Pix)", f"R$ {saldo_liquido:.2f}")
+                    if qtd_total_ag > 0:
+                        st.progress(min(1.0, qtd_cumpridos / qtd_total_ag))
+                    if ajuste_ocs != 0:
+                        st.caption(f"Inclui ajuste de ocorrências (bônus/descontos): R$ {ajuste_ocs:+.2f}")
+                    chave_pix_c = (cuidador_logado.get("chave_pix") or "").strip()
+                    if chave_pix_c:
+                        st.caption(f"🔑 Chave Pix cadastrada ({cuidador_logado.get('tipo_pix','CPF')}): **`{chave_pix_c}`**")
+                    else:
+                        st.warning("⚠️ Cadastre sua Chave Pix acima para facilitar o recebimento.")
+
+                st.caption("Clique nos botões abaixo para riscar manualmente um plantão — ou faça o **Check-out Facial** abaixo que o sistema risca automaticamente.")
+                for d_item in agenda_dias:
+                    st_d = d_item.get("status_dia") or "Previsto"
+                    icone = "✅" if st_d == "Cumprido" else ("❌" if st_d == "Falta" else "⏳")
+                    with st.container(border=True):
+                        dc1, dc2, dc3 = st.columns([2.5, 1.2, 1.2])
+                        with dc1:
+                            st.markdown(f"**{icone} {d_item.get('data_plantao')}** — `{d_item.get('horario_previsto')}`")
+                            st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {float(d_item.get('valor_plantao') or 0):.2f}")
+                        with dc2:
+                            if st_d != "Cumprido":
+                                if st.button("✅ Marcar Cumprido", key=f"ag_ok_{d_item['id']}", width="stretch"):
+                                    atualizar_status_dia_agenda(d_item["id"], "Cumprido", origem="Manual (Cuidador)")
+                                    st.rerun()
+                            else:
+                                if st.button("↩️ Desfazer", key=f"ag_undo_{d_item['id']}", width="stretch"):
+                                    atualizar_status_dia_agenda(d_item["id"], "Previsto", origem="Desfeito")
+                                    st.rerun()
+                        with dc3:
+                            if st_d != "Falta":
+                                if st.button("❌ Falta", key=f"ag_falta_{d_item['id']}", width="stretch"):
+                                    atualizar_status_dia_agenda(d_item["id"], "Falta", origem="Manual (Cuidador)")
+                                    st.rerun()
+
+                st.divider()
+                st.subheader("📋 Resumo de Contratos Ativos")
                 linhas_turnos = []
                 for mc in meus_contratos:
                     mod_txt = str(mc.get("modalidade") or "")
@@ -968,7 +1051,14 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                     selfie_bytes=selfie_foto.getvalue(),
                                     observacao=obs_ponto or "Registro confirmado dentro do horário.",
                                 )
-                                st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                if "Check-out" in tipo_ponto:
+                                    marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
+                                    if marcou:
+                                        st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
+                                    else:
+                                        st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                else:
+                                    st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
 
                 with c_p2:
                     with st.container(border=True):
@@ -1386,6 +1476,39 @@ with aba_backend:
                                                 if st.button("🗑️", key=f"del_oc_{oc['id']}"):
                                                     excluir_ocorrencia_plantao(oc["id"])
                                                     st.rerun()
+
+                                with st.expander("💳 Fechamento Pix dos Cuidadores (Agenda 12x36 / 24x24)"):
+                                    ids_aloc_px = [int(x) for x in str(sol.get("cuidadores_alocados") or "").split(",") if x.strip().isdigit()]
+                                    if not ids_aloc_px:
+                                        st.info("Aloque pelo menos um cuidador neste contrato para visualizar o fechamento Pix.")
+                                    else:
+                                        eq_px = obter_cuidadores_por_ids(sol.get("cuidadores_alocados") or "")
+                                        ocs_sol = listar_ocorrencias_plantao(sol["id"])
+                                        for c_px in eq_px:
+                                            ag_c = listar_agenda_plantoes(sol["id"], c_px["id"])
+                                            if not ag_c:
+                                                qp_t = max(1, int(sol.get("qtd_plantoes") or 1))
+                                                qpr_t = max(1, int(sol.get("qtd_profissionais") or 1))
+                                                qp_c = max(1, qp_t // qpr_t)
+                                                vp_c = round(float(sol.get("valor_repasse_total") or 0.0) / qp_t, 2)
+                                                gerar_agenda_plantoes_contrato(
+                                                    sol["id"], c_px["id"],
+                                                    sol.get("data_inicio") or datetime.now().strftime("%d/%m/%Y"),
+                                                    sol.get("modalidade") or "",
+                                                    qtd_plantoes_cuidador=qp_c,
+                                                    valor_plantao=vp_c,
+                                                )
+                                                ag_c = listar_agenda_plantoes(sol["id"], c_px["id"])
+                                            cump = sum(1 for d in ag_c if d.get("status_dia") == "Cumprido")
+                                            falt = sum(1 for d in ag_c if d.get("status_dia") == "Falta")
+                                            s_base = sum(float(d.get("valor_plantao") or 0.0) for d in ag_c if d.get("status_dia") == "Cumprido")
+                                            aj_c = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_sol if int(o.get("cuidador_id") or 0) == int(c_px["id"]))
+                                            s_liq = max(0.0, s_base + aj_c)
+                                            ch_px = (c_px.get("chave_pix") or "").strip() or "Não cadastrada"
+                                            st.markdown(
+                                                f"• **{c_px['nome']}** — `{cump}/{len(ag_c)}` cumpridos | `{falt}` falta(s) | "
+                                                f"**A pagar: R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
+                                            )
 
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
