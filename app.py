@@ -1279,21 +1279,63 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
         st.divider()
         with st.expander("🤖 Assistente CuidaBem (Recrutador Virtual & Copiloto de Campo)", expanded=False):
             st.caption("Tire dúvidas rápidas sobre sua escala, saldo Pix, endereço, regras legais (CBO 5162-10) ou credenciamento.")
+
+            # Detecta se GEMINI_API_KEY está configurada nos Secrets do Streamlit ou variável de ambiente
+            _gemini_key = ""
+            try:
+                _gemini_key = st.secrets.get("GEMINI_API_KEY", "")
+            except Exception:
+                _gemini_key = ""
+            if not _gemini_key:
+                _gemini_key = os.environ.get("GEMINI_API_KEY", "")
+
+            if _gemini_key:
+                st.caption("✨ Modo IA ativo (**Gemini**) — com fallback automático para regras locais.")
+            else:
+                st.caption("⚙️ Modo local ativo — adicione `GEMINI_API_KEY` nos Secrets do Streamlit para ativar a IA.")
+
             if "chat_cuidabem_msgs" not in st.session_state:
                 st.session_state["chat_cuidabem_msgs"] = [
                     {
                         "role": "assistant",
                         "content": (
                             "Olá! Sou o **Assistente CuidaBem** 🤖.\n\n"
-                            "Posso te ajudar com **escala/próximo plantão**, **endereço**, **saldo Pix**, "
-                            "**check-in facial**, **conflito de horário**, **regras CBO 5162-10** ou **cadastro**."
+                            "Posso te ajudar com:\n\n"
+                            "- **escala / próximo plantão**\n"
+                            "- **saldo / Pix**\n"
+                            "- **endereço / portaria**\n"
+                            "- **check-in facial**\n"
+                            "- **conflito de horário**\n"
+                            "- **regras CBO 5162-10**\n"
+                            "- **cadastro / documentos**"
                         ),
                     }
                 ]
 
-            def _responder_bot_cuidabem(pergunta, cuidador_obj, contratos_lista):
+            def _montar_contexto_cuidador(cuidador_obj, contratos_lista):
+                partes = []
+                if cuidador_obj:
+                    partes.append(f"Cuidador logado: {cuidador_obj.get('nome', '-')} | Status: {cuidador_obj.get('status', '-')}")
+                    ch = (cuidador_obj.get("chave_pix") or "").strip()
+                    partes.append(f"Chave Pix ({cuidador_obj.get('tipo_pix', 'CPF')}): {ch if ch else 'não cadastrada'}")
+                if contratos_lista:
+                    partes.append("Contratos e próximos plantões:")
+                    for mc in contratos_lista[:5]:
+                        ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
+                        cump = sum(1 for d in ag if d.get("status_dia") == "Cumprido")
+                        saldo_c = sum(float(d.get("valor_plantao") or 0.0) for d in ag if d.get("status_dia") == "Cumprido")
+                        prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
+                        prox_txt = f"{prox.get('data_plantao')} ({prox.get('horario_previsto')})" if prox else "sem datas previstas pendentes"
+                        partes.append(
+                            f"- Contrato #{mc['id']:04d} | Paciente: {mc.get('paciente_nome','-')} | "
+                            f"Bairro/Cidade: {mc.get('bairro_atendimento','-')}, {mc.get('cidade_atendimento','-')} | "
+                            f"Cumpridos: {cump}/{len(ag)} | Saldo estimado: R$ {saldo_c:.2f} | Próximo: {prox_txt}"
+                        )
+                return "\n".join(partes) if partes else "Usuário ainda não logado ou sem contratos ativos."
+
+            def _responder_bot_local(pergunta, cuidador_obj, contratos_lista):
                 q = (pergunta or "").lower().strip()
-                if any(k in q for k in ["pix", "saldo", "receb", "pag", "quanto", "valor"]):
+                if any(k in q for k in ["pix", "saldo", "receb", "pag", "quanto", "valor", "dinheiro"]):
                     if cuidador_obj and contratos_lista:
                         ch = (cuidador_obj.get("chave_pix") or "").strip()
                         total_cump = 0
@@ -1304,34 +1346,49 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                 if d.get("status_dia") == "Cumprido":
                                     total_cump += 1
                                     saldo_est += float(d.get("valor_plantao") or 0.0)
-                        pix_info = f"Chave Pix cadastrada ({cuidador_obj.get('tipo_pix','CPF')}): `{ch}`." if ch else "⚠️ Você ainda não cadastrou sua Chave Pix no topo da Área do Cuidador."
-                        return f"💰 Você tem **{total_cump} plantão(ões) cumprido(s)** somando aproximadamente **R$ {saldo_est:.2f}** (antes de ajustes de ocorrências).\n\n{pix_info}"
+                        pix_info = (
+                            f"Chave Pix cadastrada ({cuidador_obj.get('tipo_pix','CPF')}): `{ch}`."
+                            if ch else "⚠️ Você ainda não cadastrou sua Chave Pix no topo da Área do Cuidador."
+                        )
+                        return (
+                            f"💰 Você tem **{total_cump} plantão(ões) cumprido(s)** somando aproximadamente "
+                            f"**R$ {saldo_est:.2f}** (antes de ajustes de ocorrências).\n\n{pix_info}"
+                        )
                     return "💰 Os pagamentos são feitos via **Pix** conforme a regra do contrato (pós-plantão ou mensal). Cadastre sua chave no expander **Meus Dados de Recebimento (Chave Pix)**."
 
-                if any(k in q for k in ["plantão", "plantao", "escala", "horário", "horario", "próximo", "proximo", "agenda", "turno"]):
+                if any(k in q for k in ["plantão", "plantao", "escala", "horário", "horario", "próximo", "proximo", "agenda", "turno", "contrato"]):
                     if cuidador_obj and contratos_lista:
                         linhas = []
-                        for mc in contratos_lista[:3]:
+                        for mc in contratos_lista[:5]:
                             ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
                             prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
                             if prox:
-                                linhas.append(f"• **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')})**: `{prox.get('data_plantao')}` — {prox.get('horario_previsto')}")
+                                linhas.append(
+                                    f"- **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):** "
+                                    f"`{prox.get('data_plantao')}` — {prox.get('horario_previsto')}"
+                                )
                             else:
-                                linhas.append(f"• **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')})**: sem datas previstas pendentes.")
-                        return "📅 **Seus próximos plantões:**\n" + "\n".join(linhas)
+                                linhas.append(
+                                    f"- **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):** sem datas previstas pendentes."
+                                )
+                        return "📅 **Seus próximos plantões:**\n\n" + "\n".join(linhas)
                     return "📅 Trabalhamos com escalas **12x36** (Diurno 07h–19h / Noturno 19h–07h) e **24x24**."
 
-                if any(k in q for k in ["endereço", "endereco", "onde", "local", "mapa", "portaria"]):
+                if any(k in q for k in ["endereço", "endereco", "onde", "local", "mapa", "portaria", "rua", "rota"]):
                     if cuidador_obj and contratos_lista:
                         mc = contratos_lista[0]
                         end_f = _formatar_endereco(mc)
                         ref = mc.get("referencia_acesso") or "Não informada"
-                        return f"📍 **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):**\n{end_f}\n\nPortaria / Referência: _{ref}_"
+                        return (
+                            f"📍 **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):**\n\n"
+                            f"{end_f}\n\n"
+                            f"Portaria / Referência: _{ref}_"
+                        )
                     return "📍 O endereço completo e o link do Google Maps aparecem dentro da sua conta assim que você for escalado(a) para um paciente."
 
-                if any(k in q for k in ["check", "selfie", "foto", "ponto", "gps", "entrada", "saída", "saida"]):
+                if any(k in q for k in ["check", "selfie", "foto", "ponto", "gps", "entrada", "saída", "saida", "bater"]):
                     return (
-                        "📸 **Como fazer o Check-in / Check-out Facial:**\n"
+                        "📸 **Como fazer o Check-in / Check-out Facial:**\n\n"
                         "1. Role até a seção **Check-in / Check-out Facial**.\n"
                         "2. Escolha *Check-in* ou *Check-out* e confira o endereço.\n"
                         "3. Toque em **Take Photo** para tirar a selfie ao vivo.\n"
@@ -1339,38 +1396,107 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         "No **Check-out**, o sistema risca automaticamente o dia na sua agenda!"
                     )
 
+                if any(k in q for k in ["diário", "diario", "relato", "aliment", "banho", "remédio", "remedio", "evolução", "evolucao"]):
+                    return (
+                        "📋 **Como registrar no Diário de Cuidados:**\n\n"
+                        "1. Na seção **Atualizar Diário de Cuidados da Família**, escolha a atividade (ex.: Alimentação, Hidratação, Banho, Medicação Oral).\n"
+                        "2. Escreva um resumo claro do que foi feito.\n"
+                        "3. Clique em **Publicar no Diário do Paciente**."
+                    )
+
                 if any(k in q for k in ["conflito", "ocupado", "trava", "bloque", "encaval"]):
                     return (
-                        "🔒 **Sobre conflitos de horário:** o sistema verifica automaticamente na base (`agenda_plantoes`) se você já tem outro contrato no mesmo dia e turno. "
-                        "Se houver conflito, o botão de salvar/marcar cumprido fica travado até ajustar o turno ou pedir liberação ao Admin."
+                        "🔒 **Sobre conflitos de horário:** o sistema verifica automaticamente na base (`agenda_plantoes`) "
+                        "se você já tem outro contrato no mesmo dia e turno. Se houver conflito, o botão de salvar/marcar cumprido "
+                        "fica travado até ajustar o turno ou pedir liberação ao Admin."
+                    )
+
+                if any(k in q for k in ["falta", "dobragem", "atraso", "ocorrência", "ocorrencia", "substitu"]):
+                    return (
+                        "📌 **Falta, atraso ou dobragem:**\n\n"
+                        "Avise a coordenação assim que possível. No cartão do dia você pode marcar **Falta** se necessário, "
+                        "e ajustes financeiros (bônus por dobragem ou desconto) são registrados pelo Admin em **Ocorrências**."
                     )
 
                 if any(k in q for k in ["cbo", "lei", "injeção", "injecao", "sonda", "curativo", "enferm", "pode fazer", "coren"]):
                     return (
-                        "🩺 **Segurança Clínica (CBO 5162-10 / Lei nº 7.498/1986):**\n"
-                        "Cuidadores atuam em **acompanhamento e atividades da vida diária** (alimentação, higiene, mobilidade, medicação oral já prescrita).\n"
+                        "🩺 **Segurança Clínica (CBO 5162-10 / Lei nº 7.498/1986):**\n\n"
+                        "Cuidadores atuam em **acompanhamento e atividades da vida diária** (alimentação, higiene, mobilidade, medicação oral já prescrita).\n\n"
                         "Procedimentos invasivos (sondas, injetáveis, venosos, curativos complexos) **exigem profissional de Enfermagem (COREN)**."
                     )
 
                 if any(k in q for k in ["cadastro", "documento", "vaga", "trabalhar", "recrut", "entr"]):
                     return (
-                        "📝 **Triagem / Credenciamento CuidaBem:**\n"
-                        "Para entrar na equipe, acesse a aba **📝 Criar Conta (Credenciamento)** e envie:\n"
-                        "• Foto oficial de rosto\n• RG/CNH com CPF\n• Comprovante de endereço\n• Antecedentes criminais\n• Certificado de curso (ou COREN, se Enfermagem).\n\n"
+                        "📝 **Triagem / Credenciamento CuidaBem:**\n\n"
+                        "Para entrar na equipe, acesse a aba **📝 Criar Conta (Credenciamento)** e envie:\n\n"
+                        "- Foto oficial de rosto\n"
+                        "- RG/CNH com CPF\n"
+                        "- Comprovante de endereço\n"
+                        "- Antecedentes criminais\n"
+                        "- Certificado de curso (ou COREN, se Enfermagem)\n\n"
                         "Depois, confirme o código de 6 dígitos na aba **✉️ Verificar E-mail**!"
                     )
 
                 return (
-                    "Entendi! Ainda estou em evolução — posso te responder agora sobre:\n"
-                    "• **escala / próximo plantão**\n• **saldo / Pix**\n• **endereço / portaria**\n"
-                    "• **check-in facial**\n• **conflito de horário**\n• **regras CBO 5162-10**\n• **cadastro / documentos**"
+                    "Entendi! Ainda estou em evolução — posso te responder agora sobre:\n\n"
+                    "- **escala / próximo plantão**\n"
+                    "- **saldo / Pix**\n"
+                    "- **endereço / portaria**\n"
+                    "- **check-in facial**\n"
+                    "- **diário de cuidados**\n"
+                    "- **falta / dobragem / conflito de horário**\n"
+                    "- **regras CBO 5162-10**\n"
+                    "- **cadastro / documentos**"
                 )
+
+            def _responder_bot_cuidabem(pergunta, cuidador_obj, contratos_lista):
+                if _gemini_key:
+                    try:
+                        from google import genai
+                        client = genai.Client(api_key=_gemini_key)
+                        contexto = _montar_contexto_cuidador(cuidador_obj, contratos_lista)
+                        prompt_completo = (
+                            "Você é o Assistente CuidaBem, um copiloto de campo e recrutador virtual da plataforma CuidaBem "
+                            "(cuidadores de idosos no Brasil). Responda sempre em português do Brasil, de forma curta, clara e "
+                            "organizada em tópicos (usando listas Markdown com '-' e quebras de linha) para fácil leitura no celular. "
+                            "Nunca invente dados além do contexto abaixo. Reforce os limites da CBO 5162-10 / Lei 7.498/1986 quando "
+                            "o assunto envolver procedimentos invasivos ou enfermagem.\n\n"
+                            f"CONTEXTO DA CONTA:\n{contexto}\n\n"
+                            f"PERGUNTA DO USUÁRIO:\n{pergunta}"
+                        )
+                        resp_ia = client.models.generate_content(
+                            model="gemini-3.5-flash-lite",
+                            contents=prompt_completo,
+                        )
+                        texto_ia = (getattr(resp_ia, "text", None) or "").strip()
+                        if texto_ia:
+                            return texto_ia
+                    except Exception:
+                        pass
+                return _responder_bot_local(pergunta, cuidador_obj, contratos_lista)
+
+            # Botões de atalho para celular
+            qb1, qb2, qb3, qb4 = st.columns(4)
+            prompt_atalho = None
+            with qb1:
+                if st.button("📅 Escalas", key="bot_btn_esc", width="stretch"):
+                    prompt_atalho = "Quais são minhas escalas e próximos plantões?"
+            with qb2:
+                if st.button("💰 Saldo Pix", key="bot_btn_pix", width="stretch"):
+                    prompt_atalho = "Qual o meu saldo Pix?"
+            with qb3:
+                if st.button("📍 Endereço", key="bot_btn_end", width="stretch"):
+                    prompt_atalho = "Qual o endereço e portaria?"
+            with qb4:
+                if st.button("📸 Check-in", key="bot_btn_chk", width="stretch"):
+                    prompt_atalho = "Como fazer o check-in facial?"
 
             for m in st.session_state["chat_cuidabem_msgs"]:
                 with st.chat_message(m["role"]):
                     st.markdown(m["content"])
 
-            prompt_bot = st.chat_input("Pergunte ao Assistente CuidaBem...", key="bot_cuidabem_input")
+            prompt_digitado = st.chat_input("Pergunte ao Assistente CuidaBem...", key="bot_cuidabem_input")
+            prompt_bot = prompt_atalho or prompt_digitado
             if prompt_bot:
                 st.session_state["chat_cuidabem_msgs"].append({"role": "user", "content": prompt_bot})
                 c_obj = obter_cuidador_por_id(st.session_state["cuidador_logado_id"]) if st.session_state.get("cuidador_logado_id") else None
