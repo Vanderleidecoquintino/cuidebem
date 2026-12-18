@@ -1144,3 +1144,84 @@ def marcar_checkout_na_agenda(solicitacao_id, cuidador_id, data_str=None):
     conn.commit()
     conn.close()
     return marcado
+
+
+def verificar_conflito_horario_cuidador(cuidador_id, data_plantao, turno_ou_horario, excluir_solicitacao_id=None):
+    """Retorna o registro de agenda conflitante caso o cuidador já esteja alocado na mesma data/turno."""
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"SELECT * FROM agenda_plantoes WHERE cuidador_id = {p} AND data_plantao = {p} AND status_dia != 'Falta'",
+        (int(cuidador_id), str(data_plantao).strip()),
+    )
+    rows = _rows_to_dicts(cur, cur.fetchall())
+    conn.close()
+
+    alvo = str(turno_ou_horario or "").lower()
+    alvo_24 = "24h" in alvo or "24x24" in alvo
+    alvo_diu = "diurno" in alvo or "07h" in alvo or "08h" in alvo or "06h" in alvo
+    alvo_not = "noturno" in alvo or "19h" in alvo or "20h" in alvo or "18h" in alvo
+
+    for r in rows:
+        if excluir_solicitacao_id is not None and int(r.get("solicitacao_id") or 0) == int(excluir_solicitacao_id):
+            continue
+        hr = str(r.get("horario_previsto") or "").lower()
+        hr_24 = "24h" in hr or "24x24" in hr
+        hr_diu = "diurno" in hr or "07h" in hr or "08h" in hr or "06h" in hr
+        hr_not = "noturno" in hr or "19h" in hr or "20h" in hr or "18h" in hr
+
+        if alvo_24 or hr_24:
+            return r
+        if (alvo_diu and hr_diu) or (alvo_not and hr_not):
+            return r
+        if hr.strip() == alvo.strip() and alvo.strip() != "":
+            return r
+    return None
+
+
+def adicionar_dia_agenda_livre(solicitacao_id, cuidador_id, data_plantao, horario_previsto, valor_plantao=170.0, origem="Reserva Livre (Cuidador)"):
+    """Adiciona uma data/turno livre na agenda de um contrato."""
+    p = _ph()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"""
+        INSERT INTO agenda_plantoes (
+            solicitacao_id, cuidador_id, data_plantao, horario_previsto,
+            valor_plantao, status_dia, origem_marcacao, atualizado_em
+        ) VALUES ({', '.join([p]*8)})
+    """, (
+        int(solicitacao_id),
+        int(cuidador_id),
+        str(data_plantao).strip(),
+        str(horario_previsto).strip(),
+        float(valor_plantao),
+        "Previsto",
+        origem,
+        agora,
+    ))
+    conn.commit()
+    conn.close()
+
+
+def atualizar_horario_dia_agenda(agenda_id, novo_horario, origem="Editado (Admin)"):
+    p = _ph()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"UPDATE agenda_plantoes SET horario_previsto = {p}, origem_marcacao = {p}, atualizado_em = {p} WHERE id = {p}",
+        (str(novo_horario).strip(), origem, agora, int(agenda_id)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def excluir_dia_agenda(agenda_id):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(f"DELETE FROM agenda_plantoes WHERE id = {p}", (int(agenda_id),))
+    conn.commit()
+    conn.close()
