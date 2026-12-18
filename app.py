@@ -1037,26 +1037,40 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             st.rerun()
 
                 st.divider()
-                st.subheader("📋 Resumo de Contratos Ativos")
+                st.subheader("📋 Resumo de Contratos Ativos (Sincronizado com a Agenda)")
                 linhas_turnos = []
+                agenda_por_contrato = {}
                 for mc in meus_contratos:
-                    mod_txt = str(mc.get("modalidade") or "")
-                    if "Noturno" in mod_txt:
-                        horario_prev = "19h00 – 07h00 (Noturno)"
-                    elif "24h" in mod_txt:
-                        horario_prev = "Revezamento 12x36 (07h/19h)"
+                    ag_mc = listar_agenda_plantoes(mc["id"], cuidador_logado["id"])
+                    agenda_por_contrato[mc["id"]] = ag_mc
+                    cump_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Cumprido")
+                    tot_mc = len(ag_mc)
+                    prox_d = next((d for d in ag_mc if d.get("status_dia") == "Previsto"), ag_mc[0] if ag_mc else None)
+                    if prox_d:
+                        horario_prev = prox_d.get("horario_previsto") or "-"
+                        data_ref = prox_d.get("data_plantao") or mc.get("data_inicio") or "-"
+                        st_ref = prox_d.get("status_dia") or "Previsto"
                     else:
-                        horario_prev = "07h00 – 19h00 (Diurno)"
+                        mod_txt = str(mc.get("modalidade") or "")
+                        if "Noturno" in mod_txt:
+                            horario_prev = "19h00 – 07h00 (Noturno)"
+                        elif "24h" in mod_txt:
+                            horario_prev = "Revezamento 12x36 (07h/19h)"
+                        else:
+                            horario_prev = "07h00 – 19h00 (Diurno)"
+                        data_ref = mc.get("data_inicio") or "-"
+                        st_ref = mc.get("status_solicitacao") or "-"
                     end_fmt = _formatar_endereco(mc)
                     regra_rec = mc.get("regra_recebimento_cuidador") or "Pós-plantão"
                     linhas_turnos.append({
                         "Contrato": f"#{mc['id']:04d}",
                         "Paciente": mc.get("paciente_nome") or "-",
-                        "Início": mc.get("data_inicio") or "-",
-                        "Horário Previsto": horario_prev,
+                        "Próximo / Ref.": data_ref,
+                        "Turno Atual (Agenda)": horario_prev,
+                        "Progresso": f"{cump_mc}/{tot_mc} cumpridos" if tot_mc > 0 else "Sem datas",
                         "Recebimento": regra_rec,
                         "Endereço": end_fmt,
-                        "Status": mc.get("status_solicitacao") or "-",
+                        "Status": st_ref,
                     })
 
                 modo_agenda = st.radio(
@@ -1067,26 +1081,42 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 )
                 if "Agenda" in modo_agenda:
                     for mc in meus_contratos:
-                        mod_txt = str(mc.get("modalidade") or "")
-                        if "Noturno" in mod_txt:
-                            horario_prev = "19h00 – 07h00 (Noturno)"
-                        elif "24h" in mod_txt:
-                            horario_prev = "Revezamento 12x36 (07h/19h)"
+                        ag_mc = agenda_por_contrato.get(mc["id"], [])
+                        cump_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Cumprido")
+                        falt_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Falta")
+                        prox_d = next((d for d in ag_mc if d.get("status_dia") == "Previsto"), ag_mc[0] if ag_mc else None)
+                        if prox_d:
+                            horario_prev = prox_d.get("horario_previsto") or "-"
+                            data_ref = prox_d.get("data_plantao") or mc.get("data_inicio") or "A definir"
                         else:
-                            horario_prev = "07h00 – 19h00 (Diurno)"
+                            mod_txt = str(mc.get("modalidade") or "")
+                            if "Noturno" in mod_txt:
+                                horario_prev = "19h00 – 07h00 (Noturno)"
+                            elif "24h" in mod_txt:
+                                horario_prev = "Revezamento 12x36 (07h/19h)"
+                            else:
+                                horario_prev = "07h00 – 19h00 (Diurno)"
+                            data_ref = mc.get("data_inicio") or "A definir"
                         end_fmt = _formatar_endereco(mc)
                         regra_rec = mc.get("regra_recebimento_cuidador") or "Pós-plantão"
                         maps_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(end_fmt)}"
                         with st.container(border=True):
                             ag1, ag2 = st.columns([2.5, 1.3])
                             with ag1:
-                                st.markdown(f"#### 🗓️ {mc.get('data_inicio') or 'A definir'} &nbsp;|&nbsp; `{horario_prev}`")
+                                st.markdown(f"#### 🗓️ {data_ref} &nbsp;|&nbsp; `{horario_prev}`")
                                 st.write(f"**Paciente:** {mc.get('paciente_nome') or '-'} (Contrato #{mc['id']:04d})")
                                 st.write(f"**Endereço:** {end_fmt} — [Abrir no Google Maps]({maps_url})")
+                                if ag_mc:
+                                    resumo_datas = " · ".join([f"{d.get('data_plantao')} ({d.get('status_dia')})" for d in ag_mc[:5]])
+                                    if len(ag_mc) > 5:
+                                        resumo_datas += f" · +{len(ag_mc)-5} dia(s)"
+                                    st.caption(f"Datas salvas: {resumo_datas}")
                             with ag2:
-                                st.markdown(f"**Status:** `{mc.get('status_solicitacao') or '-'}`")
+                                st.markdown(f"**Progresso:** `{cump_mc}/{len(ag_mc)}` cumpridos")
+                                if falt_mc > 0:
+                                    st.caption(f"Faltas: {falt_mc}")
                                 st.markdown(f"**Recebimento:** `{regra_rec}`")
-                                st.caption(f"Modalidade: {mod_txt}")
+                                st.caption(f"Status: {mc.get('status_solicitacao') or '-'}")
                 else:
                     st.dataframe(pd.DataFrame(linhas_turnos), width="stretch", hide_index=True)
 
@@ -1243,6 +1273,111 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                 st.write(f"🕒 **Data/Hora:** `{pt_c_sel.get('data_hora','-')}`")
                                 st.write(f"📍 **GPS:** `{pt_c_sel.get('localizacao_gps','-')}`")
                                 st.write(f"📝 **Observação:** {pt_c_sel.get('observacao','-')}")
+
+
+
+        st.divider()
+        with st.expander("🤖 Assistente CuidaBem (Recrutador Virtual & Copiloto de Campo)", expanded=False):
+            st.caption("Tire dúvidas rápidas sobre sua escala, saldo Pix, endereço, regras legais (CBO 5162-10) ou credenciamento.")
+            if "chat_cuidabem_msgs" not in st.session_state:
+                st.session_state["chat_cuidabem_msgs"] = [
+                    {
+                        "role": "assistant",
+                        "content": (
+                            "Olá! Sou o **Assistente CuidaBem** 🤖.\n\n"
+                            "Posso te ajudar com **escala/próximo plantão**, **endereço**, **saldo Pix**, "
+                            "**check-in facial**, **conflito de horário**, **regras CBO 5162-10** ou **cadastro**."
+                        ),
+                    }
+                ]
+
+            def _responder_bot_cuidabem(pergunta, cuidador_obj, contratos_lista):
+                q = (pergunta or "").lower().strip()
+                if any(k in q for k in ["pix", "saldo", "receb", "pag", "quanto", "valor"]):
+                    if cuidador_obj and contratos_lista:
+                        ch = (cuidador_obj.get("chave_pix") or "").strip()
+                        total_cump = 0
+                        saldo_est = 0.0
+                        for mc in contratos_lista:
+                            ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
+                            for d in ag:
+                                if d.get("status_dia") == "Cumprido":
+                                    total_cump += 1
+                                    saldo_est += float(d.get("valor_plantao") or 0.0)
+                        pix_info = f"Chave Pix cadastrada ({cuidador_obj.get('tipo_pix','CPF')}): `{ch}`." if ch else "⚠️ Você ainda não cadastrou sua Chave Pix no topo da Área do Cuidador."
+                        return f"💰 Você tem **{total_cump} plantão(ões) cumprido(s)** somando aproximadamente **R$ {saldo_est:.2f}** (antes de ajustes de ocorrências).\n\n{pix_info}"
+                    return "💰 Os pagamentos são feitos via **Pix** conforme a regra do contrato (pós-plantão ou mensal). Cadastre sua chave no expander **Meus Dados de Recebimento (Chave Pix)**."
+
+                if any(k in q for k in ["plantão", "plantao", "escala", "horário", "horario", "próximo", "proximo", "agenda", "turno"]):
+                    if cuidador_obj and contratos_lista:
+                        linhas = []
+                        for mc in contratos_lista[:3]:
+                            ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
+                            prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
+                            if prox:
+                                linhas.append(f"• **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')})**: `{prox.get('data_plantao')}` — {prox.get('horario_previsto')}")
+                            else:
+                                linhas.append(f"• **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')})**: sem datas previstas pendentes.")
+                        return "📅 **Seus próximos plantões:**\n" + "\n".join(linhas)
+                    return "📅 Trabalhamos com escalas **12x36** (Diurno 07h–19h / Noturno 19h–07h) e **24x24**."
+
+                if any(k in q for k in ["endereço", "endereco", "onde", "local", "mapa", "portaria"]):
+                    if cuidador_obj and contratos_lista:
+                        mc = contratos_lista[0]
+                        end_f = _formatar_endereco(mc)
+                        ref = mc.get("referencia_acesso") or "Não informada"
+                        return f"📍 **Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):**\n{end_f}\n\nPortaria / Referência: _{ref}_"
+                    return "📍 O endereço completo e o link do Google Maps aparecem dentro da sua conta assim que você for escalado(a) para um paciente."
+
+                if any(k in q for k in ["check", "selfie", "foto", "ponto", "gps", "entrada", "saída", "saida"]):
+                    return (
+                        "📸 **Como fazer o Check-in / Check-out Facial:**\n"
+                        "1. Role até a seção **Check-in / Check-out Facial**.\n"
+                        "2. Escolha *Check-in* ou *Check-out* e confira o endereço.\n"
+                        "3. Toque em **Take Photo** para tirar a selfie ao vivo.\n"
+                        "4. Toque em **Confirmar Presença com Biometria Facial**.\n\n"
+                        "No **Check-out**, o sistema risca automaticamente o dia na sua agenda!"
+                    )
+
+                if any(k in q for k in ["conflito", "ocupado", "trava", "bloque", "encaval"]):
+                    return (
+                        "🔒 **Sobre conflitos de horário:** o sistema verifica automaticamente na base (`agenda_plantoes`) se você já tem outro contrato no mesmo dia e turno. "
+                        "Se houver conflito, o botão de salvar/marcar cumprido fica travado até ajustar o turno ou pedir liberação ao Admin."
+                    )
+
+                if any(k in q for k in ["cbo", "lei", "injeção", "injecao", "sonda", "curativo", "enferm", "pode fazer", "coren"]):
+                    return (
+                        "🩺 **Segurança Clínica (CBO 5162-10 / Lei nº 7.498/1986):**\n"
+                        "Cuidadores atuam em **acompanhamento e atividades da vida diária** (alimentação, higiene, mobilidade, medicação oral já prescrita).\n"
+                        "Procedimentos invasivos (sondas, injetáveis, venosos, curativos complexos) **exigem profissional de Enfermagem (COREN)**."
+                    )
+
+                if any(k in q for k in ["cadastro", "documento", "vaga", "trabalhar", "recrut", "entr"]):
+                    return (
+                        "📝 **Triagem / Credenciamento CuidaBem:**\n"
+                        "Para entrar na equipe, acesse a aba **📝 Criar Conta (Credenciamento)** e envie:\n"
+                        "• Foto oficial de rosto\n• RG/CNH com CPF\n• Comprovante de endereço\n• Antecedentes criminais\n• Certificado de curso (ou COREN, se Enfermagem).\n\n"
+                        "Depois, confirme o código de 6 dígitos na aba **✉️ Verificar E-mail**!"
+                    )
+
+                return (
+                    "Entendi! Ainda estou em evolução — posso te responder agora sobre:\n"
+                    "• **escala / próximo plantão**\n• **saldo / Pix**\n• **endereço / portaria**\n"
+                    "• **check-in facial**\n• **conflito de horário**\n• **regras CBO 5162-10**\n• **cadastro / documentos**"
+                )
+
+            for m in st.session_state["chat_cuidabem_msgs"]:
+                with st.chat_message(m["role"]):
+                    st.markdown(m["content"])
+
+            prompt_bot = st.chat_input("Pergunte ao Assistente CuidaBem...", key="bot_cuidabem_input")
+            if prompt_bot:
+                st.session_state["chat_cuidabem_msgs"].append({"role": "user", "content": prompt_bot})
+                c_obj = obter_cuidador_por_id(st.session_state["cuidador_logado_id"]) if st.session_state.get("cuidador_logado_id") else None
+                c_list = listar_solicitacoes_do_cuidador(c_obj["id"]) if c_obj else []
+                resp = _responder_bot_cuidabem(prompt_bot, c_obj, c_list)
+                st.session_state["chat_cuidabem_msgs"].append({"role": "assistant", "content": resp})
+                st.rerun()
 
 
 # ==============================================================================
