@@ -3,3 +3,4 @@ psycopg2-binary
 fpdf2
 pillow
 pandas
+google-genai
