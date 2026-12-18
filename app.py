@@ -1,4 +1,3 @@
-
 import io
 import random
 import os
@@ -51,6 +50,13 @@ from database import (
     adicionar_dia_agenda_livre,
     atualizar_horario_dia_agenda,
     excluir_dia_agenda,
+    autenticar_admin,
+    listar_admins,
+    criar_subadmin,
+    atualizar_permissoes_admin,
+    excluir_admin,
+    redefinir_senha_cuidador_admin,
+    registrar_ponto_manual_admin,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -1677,38 +1683,92 @@ with aba_backend:
 
     if "admin_autenticado" not in st.session_state:
         st.session_state["admin_autenticado"] = False
+    if "admin_usuario" not in st.session_state:
+        st.session_state["admin_usuario"] = None
 
     if not st.session_state["admin_autenticado"]:
         with st.container(border=True):
             st.markdown("#### 🔒 Acesso Restrito à Diretoria / Coordenação")
-            st.caption("Senha padrão inicial: **admin123**")
-            senha_digitada = st.text_input("Senha de acesso:", type="password")
-            senha_correta = os.environ.get("ADMIN_PASSWORD", "admin123")
-            if st.button("Entrar no Back-end", type="primary"):
-                if senha_digitada == senha_correta:
+            st.caption("Admin Global: deixe o e-mail em branco (ou use `admin@cuidabem.com`) e digite a senha mestra (**admin123**). Subadmins entram com e-mail e senha próprios.")
+            adm_email_in = st.text_input("E-mail do Admin / Subadmin (opcional para Global):", key="adm_login_email")
+            senha_digitada = st.text_input("Senha de acesso:", type="password", key="adm_login_senha")
+            if st.button("Entrar no Back-end", type="primary", width="stretch"):
+                adm_obj, adm_msg = autenticar_admin(adm_email_in, senha_digitada)
+                if adm_obj:
                     st.session_state["admin_autenticado"] = True
+                    st.session_state["admin_usuario"] = adm_obj
                     st.rerun()
                 else:
-                    st.error("Senha incorreta.")
+                    st.error(adm_msg)
     else:
+        adm_atual = st.session_state.get("admin_usuario") or {
+            "id": 0,
+            "nome": "Admin Global",
+            "email": "admin@cuidabem.com",
+            "nivel": "global",
+            "permissoes": "alocacao,biometria,cuidadores,espelho,relatorios,financeiro,cms",
+        }
+        is_global = (adm_atual.get("nivel") == "global")
+        nivel_badge = "👑 Admin Global" if is_global else "🛠️ Subadmin"
+
         col_top_adm1, col_top_adm2 = st.columns([4, 1])
         with col_top_adm1:
-            st.success("Painel Administrativo Ativo — Gestão de Escalas, Alocação, Auditoria Facial e Financeiro.")
+            st.success(f"{nivel_badge} ativo: **{adm_atual.get('nome', 'Admin')}** (`{adm_atual.get('email', '')}`)")
         with col_top_adm2:
             if st.button("Sair do Admin", width="stretch"):
                 st.session_state["admin_autenticado"] = False
+                st.session_state["admin_usuario"] = None
                 st.rerun()
 
-        sub_alocacao, sub_biometria, sub_prof, sub_relatorios, sub_dash, sub_cms = st.tabs([
-            "📅 Pedidos & Alocação de Equipe",
-            "📸 Auditoria Check-in Facial",
-            "🛡️ Banco de Cuidadores (Dossiê & Edição)",
-            "🔎 Relatórios & Escalas",
-            "📊 Financeiro & Relatórios",
-            "🎨 Regras & Taxas (CMS)",
-        ])
+        MAPA_ABAS_ADMIN = [
+            ("alocacao", "📅 Pedidos & Alocação de Equipe"),
+            ("biometria", "📸 Auditoria Check-in Facial"),
+            ("cuidadores", "🛡️ Banco de Cuidadores (Dossiê & Edição)"),
+            ("espelho", "🖥️ Espelho do Cuidador (Suporte)"),
+            ("relatorios", "🔎 Relatórios & Escalas"),
+            ("financeiro", "📊 Financeiro & Relatórios"),
+            ("cms", "🎨 Regras & Taxas (CMS)"),
+        ]
 
-        with sub_alocacao:
+        if is_global:
+            perms_ativas = {k for k, _ in MAPA_ABAS_ADMIN}
+            abas_cfg = list(MAPA_ABAS_ADMIN) + [("admins", "👑 Admins & Permissões")]
+        else:
+            perms_ativas = {p.strip() for p in str(adm_atual.get("permissoes") or "").split(",") if p.strip()}
+            abas_cfg = [(k, lbl) for k, lbl in MAPA_ABAS_ADMIN if k in perms_ativas]
+
+        if not abas_cfg:
+            st.warning("Sua conta de subadmin ainda não possui abas liberadas. Fale com o Admin Global.")
+            st.stop()
+
+        tabs_obj = st.tabs([lbl for _, lbl in abas_cfg])
+        mapa_tabs = {k: tabs_obj[i] for i, (k, _) in enumerate(abas_cfg)}
+
+        from contextlib import nullcontext
+        sub_alocacao = mapa_tabs.get("alocacao")
+        sub_biometria = mapa_tabs.get("biometria")
+        sub_prof = mapa_tabs.get("cuidadores")
+        sub_espelho = mapa_tabs.get("espelho")
+        sub_relatorios = mapa_tabs.get("relatorios")
+        sub_dash = mapa_tabs.get("financeiro")
+        sub_cms = mapa_tabs.get("cms")
+        sub_admins = mapa_tabs.get("admins")
+
+        if sub_alocacao is None:
+            sub_alocacao = nullcontext()
+        if sub_biometria is None:
+            sub_biometria = nullcontext()
+        if sub_prof is None:
+            sub_prof = nullcontext()
+        if sub_relatorios is None:
+            sub_relatorios = nullcontext()
+        if sub_dash is None:
+            sub_dash = nullcontext()
+        if sub_cms is None:
+            sub_cms = nullcontext()
+
+        if "alocacao" in mapa_tabs:
+         with sub_alocacao:
             st.markdown("#### Solicitações de Famílias — Indique os Cuidadores Disponíveis")
             st.write("Selecione os profissionais aprovados para compor a escala de cada cliente e gere o contrato formal:")
 
@@ -2023,7 +2083,8 @@ with aba_backend:
                                                     st.success("Dia liberado da agenda!")
                                                     st.rerun()
 
-        with sub_biometria:
+        if "biometria" in mapa_tabs:
+         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
             st.write("Compare lado a lado a foto oficial do cadastro com a selfie capturada ao vivo na casa do paciente:")
 
@@ -2116,7 +2177,8 @@ with aba_backend:
                                     excluir_registro_ponto(pt["id"])
                                     st.rerun()
 
-        with sub_prof:
+        if "cuidadores" in mapa_tabs:
+         with sub_prof:
             st.markdown("#### Dossiê Completo, Documentos Individuais e Edição")
             fp1, fp2 = st.columns([1.2, 2])
             with fp1:
@@ -2278,7 +2340,8 @@ with aba_backend:
                                 excluir_cuidador(p["id"])
                                 st.rerun()
 
-        with sub_relatorios:
+        if "relatorios" in mapa_tabs:
+         with sub_relatorios:
             st.markdown("#### 🔎 Consulta Cruzada: Cuidador x Paciente x Horário de Turnos")
             tipo_consulta = st.selectbox(
                 "Escolha a consulta (equivalente ao SQL):",
@@ -2340,7 +2403,8 @@ with aba_backend:
                     mime="text/csv",
                 )
 
-        with sub_dash:
+        if "financeiro" in mapa_tabs:
+         with sub_dash:
             todos_cuidadores = listar_cuidadores(status="todos")
             todas_sol = listar_solicitacoes()
 
@@ -2365,7 +2429,8 @@ with aba_backend:
                     mime="text/csv",
                 )
 
-        with sub_cms:
+        if "cms" in mapa_tabs:
+         with sub_cms:
             st.markdown("#### Configurações de Preço, Taxa da Agência e Textos do Site")
             st.write("Altere taxas e valores sem modificar o front-end:")
 
@@ -2402,3 +2467,208 @@ with aba_backend:
                     salvar_config("titular_pix", novo_titular_pix)
                     st.success("Regras e configurações atualizadas!")
                     st.rerun()
+
+
+        if sub_espelho is not None:
+            with sub_espelho:
+                st.markdown("#### 🖥️ Espelho do Cuidador (Suporte & Edição Total)")
+                st.caption("Veja exatamente o que o cuidador vê em campo e corrija qualquer item se ele perder a senha, errar o check-in/out ou precisar de ajuda com documentos.")
+
+                todos_c_esp = listar_cuidadores(status="todos")
+                if not todos_c_esp:
+                    st.info("Nenhum cuidador cadastrado ainda.")
+                else:
+                    c_esp_sel = st.selectbox(
+                        "Selecione o Cuidador para espelhar:",
+                        options=todos_c_esp,
+                        format_func=lambda x: f"#{x['id']} — {x.get('nome','-')} ({x.get('email','-')}) | {(x.get('status') or '').upper()}",
+                        key="esp_sel_cuid",
+                    )
+
+                    # Bloco 1: Conta, Senha, E-mail e Pix
+                    with st.expander("🔑 Acesso, Senha, E-mail & Chave Pix", expanded=False):
+                        ec1, ec2 = st.columns(2)
+                        with ec1:
+                            nova_s_esp = st.text_input("Redefinir senha do cuidador (mín. 6 caracteres):", type="password", key=f"esp_ns_{c_esp_sel['id']}")
+                            if st.button("🔐 Salvar Nova Senha", key=f"esp_btn_ns_{c_esp_sel['id']}", width="stretch"):
+                                if len(nova_s_esp) < 6:
+                                    st.error("A senha deve ter pelo menos 6 caracteres.")
+                                else:
+                                    redefinir_senha_cuidador_admin(c_esp_sel["id"], nova_s_esp)
+                                    st.success("Senha redefinida com sucesso!")
+                        with ec2:
+                            verif_at = "Verificado" if c_esp_sel.get("email_verificado") else "Pendente"
+                            st.write(f"**Status do E-mail:** `{verif_at}`")
+                            if not c_esp_sel.get("email_verificado"):
+                                if st.button("✅ Ativar E-mail Manualmente", key=f"esp_btn_actm_{c_esp_sel['id']}", width="stretch"):
+                                    ativar_email_manual_admin(c_esp_sel["id"])
+                                    st.success("E-mail ativado!")
+                                    st.rerun()
+
+                    # Bloco 2: Contratos, Agenda e Lançamento/Correção de Check-in/out Manual
+                    contratos_esp = listar_solicitacoes_do_cuidador(c_esp_sel["id"])
+                    if not contratos_esp:
+                        st.info("Este cuidador ainda não possui contratos ativos alocados.")
+                    else:
+                        sol_esp_sel = st.selectbox(
+                            "Contrato em campo:",
+                            options=contratos_esp,
+                            format_func=lambda x: f"Contrato #{x['id']:04d} — {x.get('paciente_nome','-')} ({x.get('modalidade','')})",
+                            key="esp_sel_sol",
+                        )
+
+                        with st.expander("📸 Lançar Check-in / Check-out Manual (sem câmera)", expanded=True):
+                            st.caption("Use quando o cuidador não conseguir usar a câmera ou precisar corrigir um ponto.")
+                            pm1, pm2 = st.columns(2)
+                            with pm1:
+                                tipo_pm = st.radio(
+                                    "Tipo de registro:",
+                                    ["Check-in (Início do Plantão)", "Check-out (Encerramento do Plantão)"],
+                                    key=f"esp_pm_tipo_{c_esp_sel['id']}",
+                                )
+                                dh_pm = st.text_input(
+                                    "Data e Hora:",
+                                    value=datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+                                    key=f"esp_pm_dh_{c_esp_sel['id']}",
+                                )
+                            with pm2:
+                                gps_pm = st.text_input(
+                                    "Localização / Endereço (GPS):",
+                                    value=_formatar_endereco(sol_esp_sel),
+                                    key=f"esp_pm_gps_{c_esp_sel['id']}",
+                                )
+                                obs_pm = st.text_input(
+                                    "Observação / Justificativa:",
+                                    value="Lançado manualmente pelo suporte Admin.",
+                                    key=f"esp_pm_obs_{c_esp_sel['id']}",
+                                )
+                            if st.button("💾 Registrar Ponto Manual & Atualizar Agenda", type="primary", key=f"esp_btn_pm_{c_esp_sel['id']}", width="stretch"):
+                                registrar_ponto_manual_admin(
+                                    sol_esp_sel["id"],
+                                    c_esp_sel["id"],
+                                    tipo_pm,
+                                    dh_pm,
+                                    gps_pm,
+                                    obs_pm,
+                                )
+                                if "Check-out" in tipo_pm:
+                                    marcar_checkout_na_agenda(sol_esp_sel["id"], c_esp_sel["id"])
+                                st.success("Ponto manual registrado em nome do cuidador!")
+                                st.rerun()
+
+                        st.markdown("##### 📅 Agenda do Cuidador neste Contrato")
+                        ag_esp = listar_agenda_plantoes(sol_esp_sel["id"], c_esp_sel["id"])
+                        if not ag_esp:
+                            st.info("Sem datas geradas para este contrato ainda.")
+                        else:
+                            for d_e in ag_esp:
+                                ic_e = "✅" if d_e.get("status_dia") == "Cumprido" else ("❌" if d_e.get("status_dia") == "Falta" else "⏳")
+                                with st.container(border=True):
+                                    ae1, ae2, ae3, ae4 = st.columns([2, 1, 1, 1])
+                                    with ae1:
+                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}`")
+                                        st.caption(f"Status: **{d_e.get('status_dia')}** ({d_e.get('origem_marcacao','')})")
+                                    with ae2:
+                                        if st.button("✅ Cumprido", key=f"esp_ok_{d_e['id']}", width="stretch"):
+                                            atualizar_status_dia_agenda(d_e["id"], "Cumprido", origem="Manual (Admin Espelho)")
+                                            st.rerun()
+                                    with ae3:
+                                        if st.button("⏳ Previsto", key=f"esp_pr_{d_e['id']}", width="stretch"):
+                                            atualizar_status_dia_agenda(d_e["id"], "Previsto", origem="Alterado (Admin Espelho)")
+                                            st.rerun()
+                                    with ae4:
+                                        if st.button("❌ Falta", key=f"esp_fl_{d_e['id']}", width="stretch"):
+                                            atualizar_status_dia_agenda(d_e["id"], "Falta", origem="Manual (Admin Espelho)")
+                                            st.rerun()
+
+                    # Bloco 3: Envio / Substituição rápida de documentos pelo Admin
+                    with st.expander("📂 Subir / Substituir Documentos do Cuidador", expanded=False):
+                        dc1, dc2 = st.columns(2)
+                        with dc1:
+                            esp_up_foto = st.file_uploader("Foto Oficial de Rosto", key=f"esp_up_foto_{c_esp_sel['id']}")
+                            esp_up_rg = st.file_uploader("RG / CNH com CPF", key=f"esp_up_rg_{c_esp_sel['id']}")
+                            esp_up_ant = st.file_uploader("Antecedentes Criminais", key=f"esp_up_ant_{c_esp_sel['id']}")
+                        with dc2:
+                            esp_up_end = st.file_uploader("Comprovante de Endereço", key=f"esp_up_end_{c_esp_sel['id']}")
+                            esp_up_cert = st.file_uploader("Certificado / COREN", key=f"esp_up_cert_{c_esp_sel['id']}")
+                        if st.button("💾 Salvar Documentos Enviados", key=f"esp_btn_docs_{c_esp_sel['id']}", width="stretch"):
+                            atualizar_cuidador_completo_admin(
+                                cuidador_id=c_esp_sel["id"],
+                                nome=c_esp_sel["nome"],
+                                telefone=c_esp_sel.get("telefone", ""),
+                                cidade=c_esp_sel.get("cidade", ""),
+                                bairro=c_esp_sel.get("bairro", ""),
+                                experiencia_anos=int(c_esp_sel.get("experiencia_anos") or 0),
+                                especialidades=c_esp_sel.get("especialidades", ""),
+                                curso_info=c_esp_sel.get("curso_info", ""),
+                                bio=c_esp_sel.get("bio", ""),
+                                status=c_esp_sel.get("status", "pendente"),
+                                valor_repasse=float(c_esp_sel.get("valor_repasse_plantao") or 170.0),
+                                nota=float(c_esp_sel.get("nota") or 5.0),
+                                destaque=bool(c_esp_sel.get("destaque", 0)),
+                                nova_foto_bytes=processar_imagem_upload(esp_up_foto) if esp_up_foto else None,
+                                novo_rg=processar_documento_upload(esp_up_rg) if esp_up_rg else None,
+                                novo_endereco=processar_documento_upload(esp_up_end) if esp_up_end else None,
+                                novo_antecedentes=processar_documento_upload(esp_up_ant) if esp_up_ant else None,
+                                novo_certificado=processar_documento_upload(esp_up_cert) if esp_up_cert else None,
+                            )
+                            st.success("Documentos salvos no perfil do cuidador!")
+                            st.rerun()
+
+        if sub_admins is not None:
+            with sub_admins:
+                st.markdown("#### 👑 Gestão de Admin Global & Subadmins (Permissões por Aba)")
+                st.caption("Por padrão, novos subadmins começam com todas as abas liberadas — desmarque as que você quiser restringir.")
+
+                with st.expander("➕ Criar Novo Subadmin", expanded=True):
+                    sa1, sa2, sa3 = st.columns(3)
+                    with sa1:
+                        sa_nome = st.text_input("Nome:", key="new_sa_nome")
+                    with sa2:
+                        sa_email = st.text_input("E-mail (login):", key="new_sa_email")
+                    with sa3:
+                        sa_senha = st.text_input("Senha (mín. 6 caracteres):", type="password", key="new_sa_senha")
+
+                    sa_perms = st.multiselect(
+                        "Abas liberadas para este subadmin:",
+                        options=[k for k, _ in MAPA_ABAS_ADMIN],
+                        default=[k for k, _ in MAPA_ABAS_ADMIN],
+                        format_func=lambda k: dict(MAPA_ABAS_ADMIN).get(k, k),
+                        key="new_sa_perms",
+                    )
+                    if st.button("✅ Criar Subadmin", type="primary", width="stretch", key="btn_create_sa"):
+                        ok_sa, msg_sa = criar_subadmin(sa_nome, sa_email, sa_senha, sa_perms, nivel="subadmin")
+                        if ok_sa:
+                            st.success(msg_sa)
+                            st.rerun()
+                        else:
+                            st.error(msg_sa)
+
+                lista_adm = listar_admins()
+                if not lista_adm:
+                    st.info("Nenhum subadmin cadastrado ainda. Apenas o Admin Global está ativo.")
+                else:
+                    for a in lista_adm:
+                        with st.container(border=True):
+                            st.markdown(f"**#{a['id']} — {a['nome']}** (`{a['email']}`) | Nível: `{a['nivel']}`")
+                            p_atuais = [p.strip() for p in str(a.get("permissoes") or "").split(",") if p.strip() in dict(MAPA_ABAS_ADMIN)]
+                            ed_p = st.multiselect(
+                                "Permissões de abas:",
+                                options=[k for k, _ in MAPA_ABAS_ADMIN],
+                                default=p_atuais,
+                                format_func=lambda k: dict(MAPA_ABAS_ADMIN).get(k, k),
+                                key=f"ed_adm_p_{a['id']}",
+                            )
+                            ac1, ac2, ac3 = st.columns([1.2, 1.5, 1])
+                            with ac1:
+                                ed_at = st.checkbox("Conta Ativa", value=bool(a.get("ativo", 1)), key=f"ed_adm_at_{a['id']}")
+                            with ac2:
+                                ed_ns = st.text_input("Nova senha (opcional):", type="password", key=f"ed_adm_ns_{a['id']}")
+                            with ac3:
+                                if st.button("💾 Salvar", key=f"sv_adm_{a['id']}", width="stretch"):
+                                    atualizar_permissoes_admin(a["id"], ed_p, ativo=ed_at, nova_senha=ed_ns or None)
+                                    st.success("Permissões atualizadas!")
+                                    st.rerun()
+                            if st.button("🗑️ Excluir Subadmin", key=f"del_adm_{a['id']}"):
+                                excluir_admin(a["id"])
+                                st.rerun()
