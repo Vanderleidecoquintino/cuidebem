@@ -958,7 +958,22 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         else:
                             hr_final_dia = turno_dia_sel
 
-                        if hr_final_dia != hr_atual_d and hr_final_dia:
+                        conflito_card = None
+                        if hr_final_dia:
+                            conflito_card = verificar_conflito_horario_cuidador(
+                                cuidador_logado["id"],
+                                d_item.get("data_plantao"),
+                                hr_final_dia,
+                                excluir_solicitacao_id=sol_ag_sel["id"],
+                            )
+                        if conflito_card:
+                            st.error(
+                                f"🔒 Conflito em `{d_item.get('data_plantao')}`: você já está alocado(a) no "
+                                f"Contrato #{int(conflito_card.get('solicitacao_id') or 0):04d} "
+                                f"({conflito_card.get('horario_previsto','')}). Apenas o Admin pode liberar."
+                            )
+
+                        if hr_final_dia != hr_atual_d and hr_final_dia and not conflito_card:
                             if st.button("💾 Salvar Turno", key=f"ag_sv_hr_{d_item['id']}", width="stretch"):
                                 atualizar_horario_dia_agenda(d_item["id"], hr_final_dia, origem="Alterado (Cuidador)")
                                 st.success("Turno atualizado!")
@@ -967,7 +982,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         dc2, dc3 = st.columns(2)
                         with dc2:
                             if st_d != "Cumprido":
-                                if st.button("✅ Marcar Cumprido", key=f"ag_ok_{d_item['id']}", width="stretch"):
+                                if st.button("✅ Marcar Cumprido", key=f"ag_ok_{d_item['id']}", width="stretch", disabled=bool(conflito_card)):
                                     if hr_final_dia and hr_final_dia != hr_atual_d:
                                         atualizar_horario_dia_agenda(d_item["id"], hr_final_dia, origem="Alterado (Cuidador)")
                                     atualizar_status_dia_agenda(d_item["id"], "Cumprido", origem="Manual (Cuidador)")
