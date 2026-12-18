@@ -1,3 +1,4 @@
+
 import io
 import random
 import os
@@ -1326,10 +1327,17 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         saldo_c = sum(float(d.get("valor_plantao") or 0.0) for d in ag if d.get("status_dia") == "Cumprido")
                         prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
                         prox_txt = f"{prox.get('data_plantao')} ({prox.get('horario_previsto')})" if prox else "sem datas previstas pendentes"
+                        diario_mc = listar_diario(mc["id"])[:5]
+                        resumo_diario_txt = " | ".join(
+                            [f"[{r.get('horario','')}] {r.get('evento','')}: {r.get('observacao','')}" for r in diario_mc]
+                        ) if diario_mc else "sem registros recentes no diário"
+                        alergias_txt = mc.get("paciente_alergias") or "nenhuma informada"
                         partes.append(
                             f"- Contrato #{mc['id']:04d} | Paciente: {mc.get('paciente_nome','-')} | "
+                            f"Alergias: {alergias_txt} | "
                             f"Bairro/Cidade: {mc.get('bairro_atendimento','-')}, {mc.get('cidade_atendimento','-')} | "
-                            f"Cumpridos: {cump}/{len(ag)} | Saldo estimado: R$ {saldo_c:.2f} | Próximo: {prox_txt}"
+                            f"Cumpridos: {cump}/{len(ag)} | Saldo estimado: R$ {saldo_c:.2f} | Próximo: {prox_txt} | "
+                            f"Últimos registros do diário: {resumo_diario_txt}"
                         )
                 return "\n".join(partes) if partes else "Usuário ainda não logado ou sem contratos ativos."
 
@@ -1395,6 +1403,27 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         "4. Toque em **Confirmar Presença com Biometria Facial**.\n\n"
                         "No **Check-out**, o sistema risca automaticamente o dia na sua agenda!"
                     )
+
+                if any(k in q for k in ["passagem", "resumo", "rendição", "rendicao", "passar plantão", "passar plantao"]):
+                    if cuidador_obj and contratos_lista:
+                        mc = contratos_lista[0]
+                        diario_mc = listar_diario(mc["id"])[:5]
+                        alergias_txt = mc.get("paciente_alergias") or "Nenhuma informada"
+                        if not diario_mc:
+                            return (
+                                f"📋 **Passagem de Plantão — Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):**\n\n"
+                                f"- **Alertas / Alergias:** {alergias_txt}\n"
+                                f"- **Últimos registros:** Ainda não há registros lançados no diário deste contrato."
+                            )
+                        itens_d = "\n".join(
+                            [f"- **[{r.get('horario','')}] {r.get('evento','')}** *(por {r.get('cuidador_nome','Cuidador')})*: {r.get('observacao','')}" for r in diario_mc]
+                        )
+                        return (
+                            f"📋 **Passagem de Plantão — Contrato #{mc['id']:04d} ({mc.get('paciente_nome','-')}):**\n\n"
+                            f"- **Alertas / Alergias:** {alergias_txt}\n\n"
+                            f"**Últimos registros do diário:**\n\n{itens_d}"
+                        )
+                    return "📋 O resumo de **Passagem de Plantão** aparece aqui assim que você estiver logado(a) com um contrato ativo."
 
                 if any(k in q for k in ["diário", "diario", "relato", "aliment", "banho", "remédio", "remedio", "evolução", "evolucao"]):
                     return (
@@ -1476,18 +1505,21 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 return _responder_bot_local(pergunta, cuidador_obj, contratos_lista)
 
             # Botões de atalho para celular
-            qb1, qb2, qb3, qb4 = st.columns(4)
+            qb1, qb2, qb3, qb4, qb5 = st.columns(5)
             prompt_atalho = None
             with qb1:
+                if st.button("📋 Passagem", key="bot_btn_pass", width="stretch"):
+                    prompt_atalho = "Faça o resumo de passagem de plantão com os últimos registros do diário, alergias e alertas."
+            with qb2:
                 if st.button("📅 Escalas", key="bot_btn_esc", width="stretch"):
                     prompt_atalho = "Quais são minhas escalas e próximos plantões?"
-            with qb2:
+            with qb3:
                 if st.button("💰 Saldo Pix", key="bot_btn_pix", width="stretch"):
                     prompt_atalho = "Qual o meu saldo Pix?"
-            with qb3:
+            with qb4:
                 if st.button("📍 Endereço", key="bot_btn_end", width="stretch"):
                     prompt_atalho = "Qual o endereço e portaria?"
-            with qb4:
+            with qb5:
                 if st.button("📸 Check-in", key="bot_btn_chk", width="stretch"):
                     prompt_atalho = "Como fazer o check-in facial?"
 
