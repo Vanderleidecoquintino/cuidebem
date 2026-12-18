@@ -1085,6 +1085,67 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             )
                             st.success("Atividade registrada no diário da família!")
 
+                st.divider()
+                st.subheader("🧾 Meu Histórico de Check-in / Check-out (por Cliente)")
+                meus_pontos_todos = [
+                    _p for _p in listar_registros_ponto()
+                    if int(_p.get("cuidador_id") or 0) == int(cuidador_logado["id"])
+                ]
+                if not meus_pontos_todos:
+                    st.info("Você ainda não possui registros de check-in ou check-out facial.")
+                else:
+                    clientes_c_op = sorted({
+                        (int(_p.get("solicitacao_id") or 0), str(_p.get("paciente_nome") or "Sem paciente"))
+                        for _p in meus_pontos_todos
+                    }, key=lambda x: x[0], reverse=True)
+
+                    cf1, cf2 = st.columns([1.8, 1.2])
+                    with cf1:
+                        filtro_cli_c = st.selectbox(
+                            "Filtrar por Cliente / Paciente:",
+                            options=["Todos"] + clientes_c_op,
+                            format_func=lambda x: "Todos os clientes / pacientes" if x == "Todos" else f"Contrato #{x[0]:04d} — {x[1]}",
+                            key="cuid_filtro_cli_bio",
+                        )
+                    with cf2:
+                        filtro_tipo_c = st.selectbox(
+                            "Tipo de registro:",
+                            options=["Todos", "Check-in", "Check-out"],
+                            key="cuid_filtro_tipo_bio",
+                        )
+
+                    pts_c_filt = []
+                    for _pt in meus_pontos_todos:
+                        if filtro_cli_c != "Todos" and int(_pt.get("solicitacao_id") or 0) != filtro_cli_c[0]:
+                            continue
+                        if filtro_tipo_c != "Todos" and filtro_tipo_c not in str(_pt.get("tipo_registro") or ""):
+                            continue
+                        pts_c_filt.append(_pt)
+
+                    if not pts_c_filt:
+                        st.warning("Nenhum registro encontrado para esse filtro.")
+                    else:
+                        pt_c_sel = st.selectbox(
+                            f"Selecione o registro ({len(pts_c_filt)} encontrado(s)):",
+                            options=pts_c_filt,
+                            format_func=lambda x: f"#{x['id']} — {x.get('tipo_registro','')} | {x.get('paciente_nome','-')} ({x.get('data_hora','')})",
+                            key="cuid_select_bio_unico",
+                        )
+                        with st.container(border=True):
+                            cb1, cb2 = st.columns([1, 2.8])
+                            with cb1:
+                                selfie_c_raw = _to_bytes(pt_c_sel.get("selfie_bytes"))
+                                if selfie_c_raw:
+                                    st.image(selfie_c_raw, width="stretch", caption="Selfie registrada")
+                                else:
+                                    st.warning("Sem selfie")
+                            with cb2:
+                                st.markdown(f"#### {pt_c_sel.get('tipo_registro','')}")
+                                st.write(f"**Contrato:** #{pt_c_sel['solicitacao_id']:04d} | **Paciente:** {pt_c_sel.get('paciente_nome','-')}")
+                                st.write(f"🕒 **Data/Hora:** `{pt_c_sel.get('data_hora','-')}`")
+                                st.write(f"📍 **GPS:** `{pt_c_sel.get('localizacao_gps','-')}`")
+                                st.write(f"📝 **Observação:** {pt_c_sel.get('observacao','-')}")
+
 
 # ==============================================================================
 # ABA 4: SIMULADOR IoT & SENSORES (ESP32 VIRTUAL) INTEGRADO AO DIÁRIO
@@ -1518,13 +1579,56 @@ with aba_backend:
             if not pontos_lista:
                 st.info("Nenhum registro de check-in/check-out facial realizado ainda.")
             else:
-                busca_bio = st.text_input("Buscar registro por cuidador ou paciente:", placeholder="Ex: Mariana, Helena...", key="adm_busca_bio").strip().lower()
-                pts_filtrados = [
-                    _pt for _pt in pontos_lista
-                    if not busca_bio or busca_bio in f"{_pt.get('cuidador_nome','')} {_pt.get('paciente_nome','')} {_pt.get('tipo_registro','')} {_pt.get('data_hora','')}".lower()
-                ]
+                # Filtros organizados por Cliente/Paciente, Cuidador e Tipo (Check-in / Check-out)
+                clientes_op = sorted({
+                    (int(_p.get("solicitacao_id") or 0), str(_p.get("paciente_nome") or "Sem paciente"))
+                    for _p in pontos_lista
+                }, key=lambda x: x[0], reverse=True)
+                cuidadores_op = sorted({str(_p.get("cuidador_nome") or "Sem nome") for _p in pontos_lista})
+
+                bf1, bf2, bf3 = st.columns([1.6, 1.4, 1.0])
+                with bf1:
+                    filtro_cliente_bio = st.selectbox(
+                        "Filtrar por Cliente / Paciente:",
+                        options=["Todos"] + clientes_op,
+                        format_func=lambda x: "Todos os clientes / pacientes" if x == "Todos" else f"Contrato #{x[0]:04d} — {x[1]}",
+                        key="adm_filtro_cli_bio",
+                    )
+                with bf2:
+                    filtro_cuid_bio = st.selectbox(
+                        "Filtrar por Cuidador(a):",
+                        options=["Todos"] + cuidadores_op,
+                        format_func=lambda x: "Todos os cuidadores" if x == "Todos" else x,
+                        key="adm_filtro_cuid_bio",
+                    )
+                with bf3:
+                    filtro_tipo_bio = st.selectbox(
+                        "Tipo de registro:",
+                        options=["Todos", "Check-in", "Check-out"],
+                        key="adm_filtro_tipo_bio",
+                    )
+
+                busca_bio = st.text_input("Busca rápida (opcional):", placeholder="Ex: data, GPS, observação...", key="adm_busca_bio").strip().lower()
+
+                pts_filtrados = []
+                for _pt in pontos_lista:
+                    if filtro_cliente_bio != "Todos":
+                        if int(_pt.get("solicitacao_id") or 0) != filtro_cliente_bio[0]:
+                            continue
+                    if filtro_cuid_bio != "Todos":
+                        if str(_pt.get("cuidador_nome") or "Sem nome") != filtro_cuid_bio:
+                            continue
+                    if filtro_tipo_bio != "Todos":
+                        if filtro_tipo_bio not in str(_pt.get("tipo_registro") or ""):
+                            continue
+                    if busca_bio:
+                        alvo_b = f"{_pt.get('cuidador_nome','')} {_pt.get('paciente_nome','')} {_pt.get('tipo_registro','')} {_pt.get('data_hora','')} {_pt.get('localizacao_gps','')} {_pt.get('observacao','')}".lower()
+                        if busca_bio not in alvo_b:
+                            continue
+                    pts_filtrados.append(_pt)
+
                 if not pts_filtrados:
-                    st.warning("Nenhum registro encontrado com essa busca.")
+                    st.warning("Nenhum registro encontrado com esses filtros.")
                 else:
                     pt_escolhido = st.selectbox(
                         f"Selecione o registro de ponto ({len(pts_filtrados)} encontrado(s)):",
