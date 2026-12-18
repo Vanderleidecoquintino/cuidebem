@@ -46,6 +46,10 @@ from database import (
     listar_agenda_plantoes,
     atualizar_status_dia_agenda,
     marcar_checkout_na_agenda,
+    verificar_conflito_horario_cuidador,
+    adicionar_dia_agenda_livre,
+    atualizar_horario_dia_agenda,
+    excluir_dia_agenda,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
@@ -938,6 +942,45 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                     atualizar_status_dia_agenda(d_item["id"], "Falta", origem="Manual (Cuidador)")
                                     st.rerun()
 
+
+                with st.expander("🕒 Reservar Horário Livre neste Contrato (Diurno / Noturno / 24h)", expanded=False):
+                    st.caption("Escolha uma data e o turno desejado. Se você já estiver alocado(a) em outro contrato no mesmo dia/turno, o botão de reserva fica oculto — apenas o Admin pode liberar.")
+                    hl_c1, hl_c2 = st.columns([1, 1.5])
+                    with hl_c1:
+                        data_livre = st.date_input("Data desejada:", value=date.today(), key="cuid_data_livre")
+                        data_livre_str = data_livre.strftime("%d/%m/%Y")
+                    with hl_c2:
+                        turno_livre = st.radio(
+                            "Turno / Escala:",
+                            ["Diurno (07h00 – 19h00)", "Noturno (19h00 – 07h00)", "24h seguidas (Escala 24x24)", "Personalizado"],
+                            key="cuid_turno_livre_radio",
+                        )
+                    if turno_livre == "Personalizado":
+                        horario_final_cuid = st.text_input("Informe o horário desejado:", value="08h00 – 20h00", key="cuid_hr_pers").strip()
+                    else:
+                        horario_final_cuid = turno_livre
+
+                    conflito = verificar_conflito_horario_cuidador(
+                        cuidador_logado["id"],
+                        data_livre_str,
+                        horario_final_cuid,
+                    )
+                    if conflito:
+                        st.error(f"🔒 Indisponível — você já está alocado(a) em `{data_livre_str}` ({conflito.get('horario_previsto','')}) no Contrato #{int(conflito.get('solicitacao_id') or 0):04d}. Apenas o Admin pode liberar ou alterar.")
+                    else:
+                        st.success(f"🟢 Horário livre em `{data_livre_str}` — **{horario_final_cuid}**")
+                        if st.button("✅ Reservar este Horário Livre", type="primary", width="stretch", key="btn_cuid_reservar_livre"):
+                            adicionar_dia_agenda_livre(
+                                sol_ag_sel["id"],
+                                cuidador_logado["id"],
+                                data_livre_str,
+                                horario_final_cuid,
+                                valor_plantao=val_por_plantao,
+                                origem="Reserva Livre (Cuidador)",
+                            )
+                            st.success("Horário reservado na sua agenda!")
+                            st.rerun()
+
                 st.divider()
                 st.subheader("📋 Resumo de Contratos Ativos")
                 linhas_turnos = []
@@ -1570,6 +1613,67 @@ with aba_backend:
                                                 f"• **{c_px['nome']}** — `{cump}/{len(ag_c)}` cumpridos | `{falt}` falta(s) | "
                                                 f"**A pagar: R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
                                             )
+                                        st.divider()
+                                        st.markdown("**🕒 Gerenciar Horários Livres / Liberar Agenda (Admin)**")
+                                        adm_c_sel = st.selectbox(
+                                            "Profissional:",
+                                            options=eq_px,
+                                            format_func=lambda x: x["nome"],
+                                            key=f"adm_hl_cuid_{sol['id']}",
+                                        )
+                                        ah1, ah2 = st.columns([1, 1.5])
+                                        with ah1:
+                                            adm_dt_nova = st.date_input("Nova data:", value=date.today(), key=f"adm_hl_dt_{sol['id']}")
+                                        with ah2:
+                                            adm_turno_novo = st.radio(
+                                                "Turno / Escala:",
+                                                ["Diurno (07h00 – 19h00)", "Noturno (19h00 – 07h00)", "24h seguidas (Escala 24x24)", "Personalizado"],
+                                                key=f"adm_hl_tr_{sol['id']}",
+                                            )
+                                        if adm_turno_novo == "Personalizado":
+                                            adm_hr_final = st.text_input("Horário livre:", value="08h00 – 20h00", key=f"adm_hl_pers_{sol['id']}").strip()
+                                        else:
+                                            adm_hr_final = adm_turno_novo
+
+                                        if st.button("➕ Adicionar / Liberar Horário (Admin)", key=f"btn_adm_add_hl_{sol['id']}", width="stretch"):
+                                            qp_t = max(1, int(sol.get("qtd_plantoes") or 1))
+                                            vp_c = round(float(sol.get("valor_repasse_total") or 0.0) / qp_t, 2)
+                                            adicionar_dia_agenda_livre(
+                                                sol["id"],
+                                                adm_c_sel["id"],
+                                                adm_dt_nova.strftime("%d/%m/%Y"),
+                                                adm_hr_final,
+                                                valor_plantao=vp_c,
+                                                origem="Liberado / Inserido (Admin)",
+                                            )
+                                            st.success("Horário adicionado pelo Admin!")
+                                            st.rerun()
+
+                                        ag_adm_list = listar_agenda_plantoes(sol["id"], adm_c_sel["id"])
+                                        if ag_adm_list:
+                                            st.caption(f"Dias na agenda de {adm_c_sel['nome']} (Admin pode editar horário ou remover para liberar):")
+                                            ag_edit_sel = st.selectbox(
+                                                "Selecione o dia:",
+                                                options=ag_adm_list,
+                                                format_func=lambda d: f"{d.get('data_plantao')} — {d.get('horario_previsto')} ({d.get('status_dia')})",
+                                                key=f"adm_hl_sel_dia_{sol['id']}",
+                                            )
+                                            novo_hr_ed = st.text_input(
+                                                "Alterar horário deste dia:",
+                                                value=ag_edit_sel.get("horario_previsto") or "",
+                                                key=f"adm_hl_ed_txt_{sol['id']}",
+                                            )
+                                            ae1, ae2 = st.columns(2)
+                                            with ae1:
+                                                if st.button("💾 Atualizar Horário", key=f"btn_adm_up_hr_{sol['id']}", width="stretch"):
+                                                    atualizar_horario_dia_agenda(ag_edit_sel["id"], novo_hr_ed)
+                                                    st.success("Horário atualizado!")
+                                                    st.rerun()
+                                            with ae2:
+                                                if st.button("🔓 Remover / Liberar Dia", key=f"btn_adm_del_hr_{sol['id']}", width="stretch"):
+                                                    excluir_dia_agenda(ag_edit_sel["id"])
+                                                    st.success("Dia liberado da agenda!")
+                                                    st.rerun()
 
         with sub_biometria:
             st.markdown("#### 📸 Auditoria de Biometria Facial & Localização GPS")
