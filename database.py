@@ -259,6 +259,20 @@ def init_db():
     """)
 
     cur.execute(f"""
+        CREATE TABLE IF NOT EXISTS agenda_plantoes (
+            id {pk},
+            solicitacao_id INTEGER,
+            cuidador_id INTEGER,
+            data_plantao TEXT,
+            horario_previsto TEXT,
+            valor_plantao REAL DEFAULT 0.0,
+            status_dia TEXT DEFAULT 'Previsto',
+            origem_marcacao TEXT DEFAULT 'Manual',
+            atualizado_em TEXT
+        )
+    """)
+
+    cur.execute(f"""
         CREATE TABLE IF NOT EXISTS diario_plantao (
             id {pk},
             solicitacao_id INTEGER,
@@ -990,3 +1004,143 @@ def excluir_ocorrencia_plantao(ocorrencia_id):
     cur.execute(f"DELETE FROM ocorrencias_plantao WHERE id = {p}", (ocorrencia_id,))
     conn.commit()
     conn.close()
+
+
+def gerar_agenda_plantoes_contrato(
+    solicitacao_id,
+    cuidador_id,
+    data_inicio_str,
+    modalidade,
+    qtd_plantoes_cuidador=15,
+    valor_plantao=170.0,
+    sobrescrever=False,
+):
+    """Gera automaticamente a agenda de plantões (dia sim, dia não) para escalas 12x36 ou 24x24."""
+    from datetime import timedelta
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+
+    cur.execute(
+        f"SELECT COUNT(*) FROM agenda_plantoes WHERE solicitacao_id = {p} AND cuidador_id = {p}",
+        (solicitacao_id, cuidador_id),
+    )
+    existente = cur.fetchone()[0]
+    if existente > 0 and not sobrescrever:
+        conn.close()
+        return existente
+
+    if sobrescrever:
+        cur.execute(
+            f"DELETE FROM agenda_plantoes WHERE solicitacao_id = {p} AND cuidador_id = {p}",
+            (solicitacao_id, cuidador_id),
+        )
+
+    try:
+        dt_base = datetime.strptime(str(data_inicio_str).strip(), "%d/%m/%Y")
+    except Exception:
+        dt_base = datetime.now()
+
+    mod_txt = str(modalidade or "")
+    if "24x24" in mod_txt:
+        horario_prev = "24h seguidas (Escala 24x24)"
+        passo_dias = 2
+    elif "Noturno" in mod_txt:
+        horario_prev = "19h00 – 07h00 (12x36 Noturno)"
+        passo_dias = 2
+    elif "Diurno" in mod_txt:
+        horario_prev = "07h00 – 19h00 (12x36 Diurno)"
+        passo_dias = 2
+    elif "12x36" in mod_txt or "24h" in mod_txt:
+        horario_prev = "12h (Escala 12x36)"
+        passo_dias = 2
+    else:
+        horario_prev = "12h (Plantão Avulso)"
+        passo_dias = 1
+
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    for i in range(int(qtd_plantoes_cuidador)):
+        dt_p = dt_base + timedelta(days=i * passo_dias)
+        data_fmt = dt_p.strftime("%d/%m/%Y")
+        cur.execute(f"""
+            INSERT INTO agenda_plantoes (
+                solicitacao_id, cuidador_id, data_plantao, horario_previsto,
+                valor_plantao, status_dia, origem_marcacao, atualizado_em
+            ) VALUES ({', '.join([p]*8)})
+        """, (
+            solicitacao_id,
+            cuidador_id,
+            data_fmt,
+            horario_prev,
+            float(valor_plantao),
+            "Previsto",
+            "Gerado",
+            agora,
+        ))
+
+    conn.commit()
+    conn.close()
+    return int(qtd_plantoes_cuidador)
+
+
+def listar_agenda_plantoes(solicitacao_id, cuidador_id=None):
+    p = _ph()
+    conn = _get_conn()
+    cur = conn.cursor()
+    if cuidador_id is not None:
+        cur.execute(
+            f"SELECT * FROM agenda_plantoes WHERE solicitacao_id = {p} AND cuidador_id = {p} ORDER BY id ASC",
+            (solicitacao_id, cuidador_id),
+        )
+    else:
+        cur.execute(
+            f"SELECT * FROM agenda_plantoes WHERE solicitacao_id = {p} ORDER BY cuidador_id ASC, id ASC",
+            (solicitacao_id,),
+        )
+    rows = _rows_to_dicts(cur, cur.fetchall())
+    conn.close()
+    return rows
+
+
+def atualizar_status_dia_agenda(agenda_id, novo_status, origem="Manual"):
+    p = _ph()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"UPDATE agenda_plantoes SET status_dia = {p}, origem_marcacao = {p}, atualizado_em = {p} WHERE id = {p}",
+        (novo_status, origem, agora, agenda_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def marcar_checkout_na_agenda(solicitacao_id, cuidador_id, data_str=None):
+    """Ao fazer Check-out Facial, risca automaticamente o dia na agenda (ou o próximo dia 'Previsto')."""
+    p = _ph()
+    if not data_str:
+        data_str = datetime.now().strftime("%d/%m/%Y")
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    conn = _get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        f"SELECT id FROM agenda_plantoes WHERE solicitacao_id = {p} AND cuidador_id = {p} AND data_plantao = {p} LIMIT 1",
+        (solicitacao_id, cuidador_id, data_str),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.execute(
+            f"SELECT id FROM agenda_plantoes WHERE solicitacao_id = {p} AND cuidador_id = {p} AND status_dia = 'Previsto' ORDER BY id ASC LIMIT 1",
+            (solicitacao_id, cuidador_id),
+        )
+        row = cur.fetchone()
+    marcado = False
+    if row:
+        cur.execute(
+            f"UPDATE agenda_plantoes SET status_dia = 'Cumprido', origem_marcacao = 'Check-out Facial', atualizado_em = {p} WHERE id = {p}",
+            (agora, row[0]),
+        )
+        marcado = True
+    conn.commit()
+    conn.close()
+    return marcado
