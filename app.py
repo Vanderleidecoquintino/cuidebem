@@ -165,17 +165,33 @@ st.markdown("""
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
 
-    /* Troca o ícone padrão (>>) da sidebar recolhida pelo menu hambúrguer (☰) */
+    /* Esconde o ícone nativo (>> / arrow) da sidebar recolhida e coloca o ☰ */
     [data-testid="collapsedControl"] svg,
-    [data-testid="stSidebarCollapsedControl"] svg {
-        display: none;
+    [data-testid="stSidebarCollapsedControl"] svg,
+    [data-testid="stExpandSidebarButton"] svg {
+        display: none !important;
     }
+
+    [data-testid="collapsedControl"] button,
+    [data-testid="stSidebarCollapsedControl"] button,
+    [data-testid="stExpandSidebarButton"] {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: 42px !important;
+        height: 42px !important;
+        background-color: #1B4965 !important;
+        border-radius: 8px !important;
+        border: none !important;
+    }
+
     [data-testid="collapsedControl"] button::after,
-    [data-testid="stSidebarCollapsedControl"] button::after {
+    [data-testid="stSidebarCollapsedControl"] button::after,
+    [data-testid="stExpandSidebarButton"]::after {
         content: "☰";
-        font-size: 24px;
+        font-size: 22px;
         font-weight: 700;
-        color: #1B4965;
+        color: #FFFFFF !important;
         line-height: 1;
     }
 
