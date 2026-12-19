@@ -1033,7 +1033,18 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         if not _dt_s:
                             continue
                         _cur_n = (_c_r.get("nome") or "Cuidador").split()[0]
-                        _mapa_res_dia.setdefault(_dt_s, []).append(_cur_n)
+                        _st_r = _d_r.get("status_dia") or "Previsto"
+                        _ic_r = "✅" if _st_r == "Cumprido" else ("❌" if _st_r == "Falta" else "⏳")
+                        _hr_r = str(_d_r.get("horario_previsto") or "").strip()
+                        if "24h" in _hr_r.lower() or "24x24" in _hr_r.lower():
+                            _t_curto = "24h"
+                        elif "noturno" in _hr_r.lower():
+                            _t_curto = "Noturno"
+                        elif "diurno" in _hr_r.lower():
+                            _t_curto = "Diurno"
+                        else:
+                            _t_curto = _hr_r or "Turno"
+                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} {_ic_r})")
                 if _mapa_res_dia:
                     def _parse_dt_br(ds):
                         try:
@@ -2295,7 +2306,18 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                 _dt_ar = str(_d_ar.get("data_plantao") or "").strip()
                                                 if _dt_ar:
                                                     _nm_ar = (_c_ar.get("nome") or "Cuidador").split()[0]
-                                                    _adm_mapa_dias.setdefault(_dt_ar, []).append(_nm_ar)
+                                                    _st_ar = _d_ar.get("status_dia") or "Previsto"
+                                                    _ic_ar = "✅" if _st_ar == "Cumprido" else ("❌" if _st_ar == "Falta" else "⏳")
+                                                    _hr_ar = str(_d_ar.get("horario_previsto") or "").strip()
+                                                    if "24h" in _hr_ar.lower() or "24x24" in _hr_ar.lower():
+                                                        _t_curto_ar = "24h"
+                                                    elif "noturno" in _hr_ar.lower():
+                                                        _t_curto_ar = "Noturno"
+                                                    elif "diurno" in _hr_ar.lower():
+                                                        _t_curto_ar = "Diurno"
+                                                    else:
+                                                        _t_curto_ar = _hr_ar or "Turno"
+                                                    _adm_mapa_dias.setdefault(_dt_ar, []).append(f"{_nm_ar} ({_t_curto_ar} {_ic_ar})")
                                         if _adm_mapa_dias:
                                             def _parse_dt_adm(ds):
                                                 try:
