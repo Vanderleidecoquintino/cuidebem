@@ -7,7 +7,7 @@ from email.message import EmailMessage
 from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from database import (
     init_db,
     obter_configs,
