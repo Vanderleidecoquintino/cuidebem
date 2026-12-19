@@ -51,6 +51,7 @@ from database import (
     adicionar_dia_agenda_livre,
     gerar_agenda_periodo,
     atualizar_horario_dia_agenda,
+    atualizar_valor_dia_agenda,
     excluir_dia_agenda,
     autenticar_admin,
     listar_admins,
@@ -2199,6 +2200,95 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                         _pl_por_c = round(int(ed_qplan) / max(1, int(ed_qprof)), 1)
                                         _rep_por_c = round(float(ed_vrep) / max(1, int(ed_qprof)), 2)
                                         st.caption(f"**Divisão por cuidador:** {_pl_por_c:g} plantões/cada (~R$ {_rep_por_c:.2f}/cada)")
+
+                                    # Tabela Editável de Escala (dia a dia) para escalas mistas/complexas
+                                    _eq_tbl = obter_cuidadores_por_ids(sol.get("cuidadores_alocados") or "")
+                                    if _eq_tbl:
+                                        with st.expander("📋 Tabela Editável de Escala (dia a dia — turno, valor e status)", expanded=False):
+                                            _c_tbl = st.selectbox(
+                                                "Escolha o profissional para editar dia a dia:",
+                                                options=_eq_tbl,
+                                                format_func=lambda x: x["nome"],
+                                                key=f"adm_tbl_cuid_{sol['id']}",
+                                            )
+                                            _ag_tbl = listar_agenda_plantoes(sol["id"], _c_tbl["id"])
+                                            if _ag_tbl:
+                                                _rows_tbl = []
+                                                for _r_t in _ag_tbl:
+                                                    _rows_tbl.append({
+                                                        "ID": int(_r_t["id"]),
+                                                        "Data": str(_r_t.get("data_plantao") or "").strip(),
+                                                        "Turno / Escala": str(_r_t.get("horario_previsto") or "Diurno (07h00 – 19h00)").strip(),
+                                                        "Valor (R$)": float(_r_t.get("valor_plantao") or 0.0),
+                                                        "Status": str(_r_t.get("status_dia") or "Previsto").strip(),
+                                                    })
+                                                _df_tbl = pd.DataFrame(_rows_tbl)
+                                                _df_edit = st.data_editor(
+                                                    _df_tbl,
+                                                    disabled=["ID"],
+                                                    column_config={
+                                                        "ID": st.column_config.NumberColumn("ID", width="small"),
+                                                        "Data": st.column_config.TextColumn("Data (DD/MM/AAAA)", width="small"),
+                                                        "Turno / Escala": st.column_config.SelectboxColumn(
+                                                            "Turno / Escala",
+                                                            options=[
+                                                                "Diurno (07h00 – 19h00)",
+                                                                "Noturno (19h00 – 07h00)",
+                                                                "24h seguidas (Escala 24x24)",
+                                                                "Personalizado",
+                                                            ],
+                                                        ),
+                                                        "Valor (R$)": st.column_config.NumberColumn("Valor (R$)", min_value=0.0, step=10.0, format="%.2f"),
+                                                        "Status": st.column_config.SelectboxColumn(
+                                                            "Status",
+                                                            options=["Previsto", "Cumprido", "Falta", "Liberar (Excluir)"],
+                                                        ),
+                                                    },
+                                                    hide_index=True,
+                                                    width="stretch",
+                                                    key=f"adm_tbl_ed_{sol['id']}_{_c_tbl['id']}",
+                                                )
+                                                _soma_tbl = float(_df_edit[_df_edit["Status"].isin(["Previsto", "Cumprido"])]["Valor (R$)"].sum())
+                                                _qtd_ativos = int(_df_edit["Status"].isin(["Previsto", "Cumprido"]).sum())
+                                                st.caption(
+                                                    f"Resumo deste profissional: **{_qtd_ativos} plantão(ões) ativo(s)** "
+                                                    f"(Previsto/Cumprido) | Soma: **R$ {_soma_tbl:.2f}**"
+                                                )
+                                                if st.button("💾 Salvar Tabela & Atualizar Financeiro", key=f"btn_sv_tbl_{sol['id']}_{_c_tbl['id']}", type="primary", width="stretch"):
+                                                    for _, _row_e in _df_edit.iterrows():
+                                                        _id_e = int(_row_e["ID"])
+                                                        _st_e = str(_row_e["Status"] or "Previsto").strip()
+                                                        if _st_e == "Liberar (Excluir)":
+                                                            excluir_dia_agenda(_id_e)
+                                                        else:
+                                                            atualizar_horario_dia_agenda(_id_e, str(_row_e["Turno / Escala"] or "").strip(), origem="Tabela Admin")
+                                                            atualizar_valor_dia_agenda(_id_e, float(_row_e["Valor (R$)"] or 0.0), origem="Tabela Admin")
+                                                            atualizar_status_dia_agenda(_id_e, _st_e, origem="Tabela Admin")
+                                                    # Recalcula o financeiro total do contrato somando todos os plantões ativos (Previsto/Cumprido) da equipe
+                                                    _todos_ag = listar_agenda_plantoes(sol["id"])
+                                                    _ativos_all = [x for x in _todos_ag if str(x.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
+                                                    _novo_qplan = max(1, len(_ativos_all))
+                                                    _novo_rep = round(sum(float(x.get("valor_plantao") or 0.0) for x in _ativos_all), 2)
+                                                    _tx_pct = float(cfg.get("taxa_administracao", 25))
+                                                    _fat_adm = max(0.1, 1.0 - (_tx_pct / 100.0))
+                                                    _novo_cli = round(_novo_rep / _fat_adm, 2)
+                                                    _novo_tax = round(_novo_cli - _novo_rep, 2)
+                                                    atualizar_escala_financeiro_admin(
+                                                        sol["id"],
+                                                        sol.get("modalidade") or "Escala Personalizada / Variável (sob medida)",
+                                                        int(sol.get("qtd_profissionais") or len(_eq_tbl)),
+                                                        _novo_qplan,
+                                                        _novo_cli,
+                                                        _novo_rep,
+                                                        _novo_tax,
+                                                        float(sol.get("multa_alteracao_valor") or 0.0),
+                                                        bool(sol.get("multa_reverter_cuidadores", 1)),
+                                                        str(sol.get("multa_motivo") or ""),
+                                                    )
+                                                    st.success(f"Tabela salva! Contrato recalculado: {_novo_qplan} plantão(ões) | Repasse: R$ {_novo_rep:.2f} | Cliente: R$ {_novo_cli:.2f}")
+                                                    st.rerun()
+                                            else:
+                                                st.info("Nenhuma data cadastrada ainda para este profissional. Use o gerador acima ou adicione um dia avulso abaixo.")
 
                                     st.markdown("**2. Taxa / Multa por Alteração de Escala (Cliente)**")
                                     em1, em2 = st.columns(2)
