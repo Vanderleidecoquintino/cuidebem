@@ -443,6 +443,15 @@ def listar_admins():
     cur.execute("SELECT id, nome, email, nivel, permissoes, ativo, criado_em FROM admins ORDER BY id ASC")
     rows = _rows_to_dicts(cur, cur.fetchall())
     conn.close()
+
+    def _chave_data(r):
+        ds = str(r.get("data_plantao") or "").strip()
+        try:
+            return (datetime.strptime(ds, "%d/%m/%Y"), int(r.get("id") or 0))
+        except Exception:
+            return (datetime.max, int(r.get("id") or 0))
+
+    rows.sort(key=_chave_data)
     return rows
 
 
@@ -1400,6 +1409,46 @@ def atualizar_horario_dia_agenda(agenda_id, novo_horario, origem="Editado (Admin
     )
     conn.commit()
     conn.close()
+
+
+def gerar_agenda_periodo(
+    solicitacao_id,
+    cuidador_id,
+    data_inicio_str,
+    data_fim_str,
+    horario_previsto,
+    passo_dias=2,
+    valor_plantao=170.0,
+    origem="Período Flexível",
+):
+    """Gera plantões exatamente no intervalo [data_inicio, data_fim] com o passo escolhido (1=todos os dias, 2=dia sim/dia não)."""
+    from datetime import timedelta
+
+    dt_ini = datetime.strptime(str(data_inicio_str).strip(), "%d/%m/%Y")
+    dt_fim = datetime.strptime(str(data_fim_str).strip(), "%d/%m/%Y")
+    if dt_fim < dt_ini:
+        dt_ini, dt_fim = dt_fim, dt_ini
+    passo = max(1, int(passo_dias or 1))
+    existentes = {
+        str(r.get("data_plantao") or "").strip()
+        for r in listar_agenda_plantoes(solicitacao_id, cuidador_id)
+    }
+    criados = 0
+    atual = dt_ini
+    while atual <= dt_fim:
+        ds = atual.strftime("%d/%m/%Y")
+        if ds not in existentes:
+            adicionar_dia_agenda_livre(
+                solicitacao_id,
+                cuidador_id,
+                ds,
+                horario_previsto,
+                valor_plantao=float(valor_plantao or 0.0),
+                origem=origem,
+            )
+            criados += 1
+        atual += timedelta(days=passo)
+    return criados
 
 
 def excluir_dia_agenda(agenda_id):
