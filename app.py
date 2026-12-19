@@ -1983,13 +1983,35 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                     with esc2:
                                         ed_qplan = st.number_input("Qtd. Plantões:", min_value=1, max_value=200, value=int(sol.get("qtd_plantoes") or 1), key=f"ed_qpl_{sol['id']}")
 
-                                    ef1, ef2, ef3 = st.columns(3)
-                                    with ef1:
-                                        ed_vcli = st.number_input("Cliente paga (R$):", min_value=0.0, value=float(sol.get("valor_total_cliente") or 0.0), step=10.0, key=f"ed_vc_{sol['id']}")
-                                    with ef2:
-                                        ed_vrep = st.number_input("Repasse equipe (R$):", min_value=0.0, value=float(sol.get("valor_repasse_total") or 0.0), step=10.0, key=f"ed_vr_{sol['id']}")
-                                    with ef3:
-                                        ed_vtax = st.number_input("Lucro Agência (R$):", min_value=0.0, value=float(sol.get("taxa_agencia_valor") or 0.0), step=10.0, key=f"ed_vt_{sol['id']}")
+                                    auto_calc = st.checkbox(
+                                        "🔄 Recalcular valores automaticamente ao alterar plantões/cuidadores",
+                                        value=True,
+                                        key=f"ed_auto_calc_{sol['id']}",
+                                    )
+                                    if auto_calc:
+                                        _v_base_rep = float(cfg.get("valor_base_plantao_12h", 170))
+                                        _taxa_pct = float(cfg.get("taxa_administracao", 25))
+                                        _fator_t = 2.0 if "24x24" in str(ed_mod) else 1.0
+                                        _calc_rep = round(int(ed_qplan) * _v_base_rep * _fator_t, 2)
+                                        _fator_adm = max(0.1, 1.0 - (_taxa_pct / 100.0))
+                                        _calc_cli = round(_calc_rep / _fator_adm, 2)
+                                        _calc_tax = round(_calc_cli - _calc_rep, 2)
+                                        ef1, ef2, ef3 = st.columns(3)
+                                        with ef1:
+                                            ed_vcli = st.number_input("Cliente paga (R$):", min_value=0.0, value=_calc_cli, step=10.0, key=f"ed_vc_auto_{sol['id']}_{ed_qprof}_{ed_qplan}_{ed_mod}")
+                                        with ef2:
+                                            ed_vrep = st.number_input("Repasse equipe (R$):", min_value=0.0, value=_calc_rep, step=10.0, key=f"ed_vr_auto_{sol['id']}_{ed_qprof}_{ed_qplan}_{ed_mod}")
+                                        with ef3:
+                                            ed_vtax = st.number_input("Lucro Agência (R$):", min_value=0.0, value=_calc_tax, step=10.0, key=f"ed_vt_auto_{sol['id']}_{ed_qprof}_{ed_qplan}_{ed_mod}")
+                                        st.caption(f"Base de cálculo: R$ {_v_base_rep:.2f}/plantão 12h | Taxa agência: {_taxa_pct:.0f}% (desmarque acima para editar manualmente)")
+                                    else:
+                                        ef1, ef2, ef3 = st.columns(3)
+                                        with ef1:
+                                            ed_vcli = st.number_input("Cliente paga (R$):", min_value=0.0, value=float(sol.get("valor_total_cliente") or 0.0), step=10.0, key=f"ed_vc_{sol['id']}")
+                                        with ef2:
+                                            ed_vrep = st.number_input("Repasse equipe (R$):", min_value=0.0, value=float(sol.get("valor_repasse_total") or 0.0), step=10.0, key=f"ed_vr_{sol['id']}")
+                                        with ef3:
+                                            ed_vtax = st.number_input("Lucro Agência (R$):", min_value=0.0, value=float(sol.get("taxa_agencia_valor") or 0.0), step=10.0, key=f"ed_vt_{sol['id']}")
 
                                     st.markdown("**2. Taxa / Multa por Alteração de Escala (Cliente)**")
                                     em1, em2 = st.columns(2)
@@ -2005,7 +2027,26 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                             ed_vcli, ed_vrep, ed_vtax,
                                             ed_multa_val, ed_multa_rev, ed_multa_mot.strip(),
                                         )
-                                        st.success("Escala, valores e multa atualizados!")
+                                        # Sincroniza automaticamente a agenda alternada (Ímpar/Par) dos cuidadores já alocados
+                                        _eq_sync = obter_cuidadores_por_ids(sol.get("cuidadores_alocados") or "")
+                                        if _eq_sync:
+                                            _qp_t_s = max(1, int(ed_qplan))
+                                            _qpr_t_s = max(1, int(ed_qprof))
+                                            _qp_c_s = max(1, _qp_t_s // _qpr_t_s)
+                                            _vp_c_s = round(float(ed_vrep) / _qp_t_s, 2)
+                                            for _idx_s, _c_s in enumerate(_eq_sync):
+                                                gerar_agenda_plantoes_contrato(
+                                                    sol["id"], _c_s["id"],
+                                                    sol.get("data_inicio") or datetime.now().strftime("%d/%m/%Y"),
+                                                    ed_mod,
+                                                    qtd_plantoes_cuidador=_qp_c_s,
+                                                    valor_plantao=_vp_c_s,
+                                                    sobrescrever=True,
+                                                    offset_dias=(_idx_s % 2),
+                                                )
+                                            st.success("Escala, valores, multa atualizados e agenda alternada (Ímpar/Par) sincronizada!")
+                                        else:
+                                            st.success("Escala, valores e multa atualizados!")
                                         st.rerun()
 
                                     st.divider()
