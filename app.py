@@ -165,34 +165,46 @@ st.markdown("""
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
 
-    /* Esconde o ícone nativo (>> / arrow) da sidebar recolhida e coloca o ☰ */
-    [data-testid="collapsedControl"] svg,
-    [data-testid="stSidebarCollapsedControl"] svg,
-    [data-testid="stExpandSidebarButton"] svg {
+    /* Esconde completamente o ícone/texto nativo (>>) da sidebar recolhida */
+    [data-testid="collapsedControl"] *,
+    [data-testid="stSidebarCollapsedControl"] *,
+    [data-testid="stExpandSidebarButton"] * {
         display: none !important;
     }
 
-    [data-testid="collapsedControl"] button,
-    [data-testid="stSidebarCollapsedControl"] button,
+    /* Move o botão do menu para o lado direito, sem fundo azul */
+    [data-testid="collapsedControl"],
+    [data-testid="stSidebarCollapsedControl"],
     [data-testid="stExpandSidebarButton"] {
+        position: fixed !important;
+        top: 10px !important;
+        right: 10px !important;
+        left: auto !important;
+        z-index: 999999 !important;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+        width: 36px !important;
+        height: 36px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
-        width: 42px !important;
-        height: 42px !important;
-        background-color: #1B4965 !important;
-        border-radius: 8px !important;
-        border: none !important;
     }
 
-    [data-testid="collapsedControl"] button::after,
-    [data-testid="stSidebarCollapsedControl"] button::after,
+    /* Ícone ☰ limpo na cor escura padrão */
+    [data-testid="collapsedControl"]::after,
+    [data-testid="stSidebarCollapsedControl"]::after,
     [data-testid="stExpandSidebarButton"]::after {
         content: "☰";
         font-size: 22px;
-        font-weight: 700;
-        color: #FFFFFF !important;
+        font-weight: 600;
+        color: #31333F !important;
         line-height: 1;
+    }
+
+    /* Dá um pequeno espaço na direita da barra do Streamlit para não sobrepor os ícones */
+    [data-testid="stToolbar"] {
+        right: 48px !important;
     }
 
     .top-bar {
