@@ -2430,17 +2430,15 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                     offset_dias=(idx_px % 2),
                                                 )
                                                 ag_c = listar_agenda_plantoes(sol["id"], c_px["id"])
-                                            ativos_c = [d for d in ag_c if str(d.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
-                                            cump = sum(1 for d in ativos_c if d.get("status_dia") == "Cumprido")
+                                            cump = sum(1 for d in ag_c if d.get("status_dia") == "Cumprido")
                                             falt = sum(1 for d in ag_c if d.get("status_dia") == "Falta")
-                                            s_prev_tbl = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c), 2)
-                                            s_base = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
+                                            s_base = sum(float(d.get("valor_plantao") or 0.0) for d in ag_c if d.get("status_dia") == "Cumprido")
                                             aj_c = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_sol if int(o.get("cuidador_id") or 0) == int(c_px["id"]))
                                             s_liq = max(0.0, s_base + aj_c)
                                             ch_px = (c_px.get("chave_pix") or "").strip() or "Não cadastrada"
                                             st.markdown(
-                                                f"• **{c_px['nome']}** — `{cump}/{len(ativos_c)}` cumpridos ({len(ativos_c)} ativos na tabela) | `{falt}` falta(s) | "
-                                                f"Previsto tabela: **R$ {s_prev_tbl:.2f}** | **A pagar (cumpridos): R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
+                                                f"• **{c_px['nome']}** — `{cump}/{len(ag_c)}` cumpridos | `{falt}` falta(s) | "
+                                                f"**A pagar: R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
                                             )
                                         st.divider()
                                         _adm_mapa_dias = {}
