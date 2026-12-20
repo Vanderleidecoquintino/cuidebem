@@ -8,6 +8,15 @@ from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
 from datetime import date, datetime, timedelta
+import math
+
+
+def _safe_float(val, default=0.0):
+    try:
+        f = float(val)
+        return default if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return default
 from database import (
     init_db,
     obter_configs,
@@ -2136,11 +2145,22 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                         ed_qprof = st.number_input("Qtd. Cuidadores:", min_value=1, max_value=20, value=int(sol.get("qtd_profissionais") or 1), key=f"ed_qp_{sol['id']}")
 
                                     if _is_var_mod:
+                                        _ag_exist = listar_agenda_plantoes(sol["id"])
+                                        _dts_exist = []
+                                        for _dx in _ag_exist:
+                                            _stx = str(_dx.get("status_dia") or "Previsto")
+                                            if _stx in ("Previsto", "Cumprido"):
+                                                try:
+                                                    _dts_exist.append(datetime.strptime(str(_dx.get("data_plantao") or "").strip(), "%d/%m/%Y").date())
+                                                except Exception:
+                                                    pass
+                                        _def_ini = min(_dts_exist) if _dts_exist else date.today()
+                                        _def_fim = max(_dts_exist) if _dts_exist else (date.today() + timedelta(days=9))
                                         _vp1, _vp2 = st.columns(2)
                                         with _vp1:
-                                            _ed_var_ini = st.date_input("📅 Data de início (entrada):", value=date.today(), key=f"ed_var_ini_{sol['id']}")
+                                            _ed_var_ini = st.date_input("📅 Data de início (entrada):", value=_def_ini, key=f"ed_var_ini_{sol['id']}")
                                         with _vp2:
-                                            _ed_var_fim = st.date_input("📅 Data de fim (saída):", value=date.today() + timedelta(days=9), key=f"ed_var_fim_{sol['id']}")
+                                            _ed_var_fim = st.date_input("📅 Data de fim (saída):", value=_def_fim, key=f"ed_var_fim_{sol['id']}")
                                         _ed_var_freq = st.radio(
                                             "Frequência da escala:",
                                             ["Dia sim, dia não (12x36 / 24x24)", "Todos os dias seguidos"],
@@ -2248,7 +2268,8 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                     width="stretch",
                                                     key=f"adm_tbl_ed_{sol['id']}_{_c_tbl['id']}",
                                                 )
-                                                _soma_tbl = float(_df_edit[_df_edit["Status"].isin(["Previsto", "Cumprido"])]["Valor (R$)"].sum())
+                                                _df_edit["Valor (R$)"] = pd.to_numeric(_df_edit["Valor (R$)"], errors="coerce").fillna(0.0)
+                                                _soma_tbl = _safe_float(_df_edit[_df_edit["Status"].isin(["Previsto", "Cumprido"])]["Valor (R$)"].sum())
                                                 _qtd_ativos = int(_df_edit["Status"].isin(["Previsto", "Cumprido"]).sum())
                                                 st.caption(
                                                     f"Resumo deste profissional: **{_qtd_ativos} plantão(ões) ativo(s)** "
@@ -2262,13 +2283,13 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                             excluir_dia_agenda(_id_e)
                                                         else:
                                                             atualizar_horario_dia_agenda(_id_e, str(_row_e["Turno / Escala"] or "").strip(), origem="Tabela Admin")
-                                                            atualizar_valor_dia_agenda(_id_e, float(_row_e["Valor (R$)"] or 0.0), origem="Tabela Admin")
+                                                            atualizar_valor_dia_agenda(_id_e, _safe_float(_row_e["Valor (R$)"]), origem="Tabela Admin")
                                                             atualizar_status_dia_agenda(_id_e, _st_e, origem="Tabela Admin")
                                                     # Recalcula o financeiro total do contrato somando todos os plantões ativos (Previsto/Cumprido) da equipe
                                                     _todos_ag = listar_agenda_plantoes(sol["id"])
                                                     _ativos_all = [x for x in _todos_ag if str(x.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
                                                     _novo_qplan = max(1, len(_ativos_all))
-                                                    _novo_rep = round(sum(float(x.get("valor_plantao") or 0.0) for x in _ativos_all), 2)
+                                                    _novo_rep = round(sum(_safe_float(x.get("valor_plantao")) for x in _ativos_all), 2)
                                                     _tx_pct = float(cfg.get("taxa_administracao", 25))
                                                     _fat_adm = max(0.1, 1.0 - (_tx_pct / 100.0))
                                                     _novo_cli = round(_novo_rep / _fat_adm, 2)
@@ -2430,15 +2451,17 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                     offset_dias=(idx_px % 2),
                                                 )
                                                 ag_c = listar_agenda_plantoes(sol["id"], c_px["id"])
-                                            cump = sum(1 for d in ag_c if d.get("status_dia") == "Cumprido")
+                                            ativos_c = [d for d in ag_c if str(d.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
+                                            cump = sum(1 for d in ativos_c if d.get("status_dia") == "Cumprido")
                                             falt = sum(1 for d in ag_c if d.get("status_dia") == "Falta")
-                                            s_base = sum(float(d.get("valor_plantao") or 0.0) for d in ag_c if d.get("status_dia") == "Cumprido")
+                                            s_prev_tbl = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c), 2)
+                                            s_base = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
                                             aj_c = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_sol if int(o.get("cuidador_id") or 0) == int(c_px["id"]))
                                             s_liq = max(0.0, s_base + aj_c)
                                             ch_px = (c_px.get("chave_pix") or "").strip() or "Não cadastrada"
                                             st.markdown(
-                                                f"• **{c_px['nome']}** — `{cump}/{len(ag_c)}` cumpridos | `{falt}` falta(s) | "
-                                                f"**A pagar: R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
+                                                f"• **{c_px['nome']}** — `{cump}/{len(ativos_c)}` cumpridos ({len(ativos_c)} ativos na tabela) | `{falt}` falta(s) | "
+                                                f"Previsto tabela: **R$ {s_prev_tbl:.2f}** | **A pagar (cumpridos): R$ {s_liq:.2f}** | Pix ({c_px.get('tipo_pix','CPF')}): `{ch_px}`"
                                             )
                                         st.divider()
                                         _adm_mapa_dias = {}
