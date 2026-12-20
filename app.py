@@ -2285,9 +2285,14 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                             atualizar_horario_dia_agenda(_id_e, str(_row_e["Turno / Escala"] or "").strip(), origem="Tabela Admin")
                                                             atualizar_valor_dia_agenda(_id_e, _safe_float(_row_e["Valor (R$)"]), origem="Tabela Admin")
                                                             atualizar_status_dia_agenda(_id_e, _st_e, origem="Tabela Admin")
-                                                    # Recalcula o financeiro total do contrato somando todos os plantões ativos (Previsto/Cumprido) da equipe
+                                                    # Recalcula o financeiro total do contrato somando apenas os plantões ativos (Previsto/Cumprido) da EQUIPE ATUALMENTE ALOCADA
+                                                    _ids_aloc_atual = {int(_x) for _x in str(sol.get("cuidadores_alocados") or "").split(",") if _x.strip().isdigit()}
                                                     _todos_ag = listar_agenda_plantoes(sol["id"])
-                                                    _ativos_all = [x for x in _todos_ag if str(x.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
+                                                    _ativos_all = [
+                                                        x for x in _todos_ag
+                                                        if str(x.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")
+                                                        and (not _ids_aloc_atual or int(x.get("cuidador_id") or 0) in _ids_aloc_atual)
+                                                    ]
                                                     _novo_qplan = max(1, len(_ativos_all))
                                                     _novo_rep = round(sum(_safe_float(x.get("valor_plantao")) for x in _ativos_all), 2)
                                                     _tx_pct = float(cfg.get("taxa_administracao", 25))
@@ -2307,6 +2312,16 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                         str(sol.get("multa_motivo") or ""),
                                                     )
                                                     st.success(f"Tabela salva! Contrato recalculado: {_novo_qplan} plantão(ões) | Repasse: R$ {_novo_rep:.2f} | Cliente: R$ {_novo_cli:.2f}")
+                                                    st.rerun()
+                                                if st.button("🧹 Limpar registros órfãos / ex-cuidadores deste contrato", key=f"btn_limpar_orf_{sol['id']}_{_c_tbl['id']}", width="stretch"):
+                                                    _ids_keep = {int(_x) for _x in str(sol.get("cuidadores_alocados") or "").split(",") if _x.strip().isdigit()}
+                                                    _all_ag_orf = listar_agenda_plantoes(sol["id"])
+                                                    _removidos = 0
+                                                    for _row_o in _all_ag_orf:
+                                                        if _ids_keep and int(_row_o.get("cuidador_id") or 0) not in _ids_keep:
+                                                            excluir_dia_agenda(int(_row_o["id"]))
+                                                            _removidos += 1
+                                                    st.success(f"Limpeza concluída! {_removidos} registro(s) antigo(s) de ex-cuidadores removido(s).")
                                                     st.rerun()
                                             else:
                                                 st.info("Nenhuma data cadastrada ainda para este profissional. Use o gerador acima ou adicione um dia avulso abaixo.")
