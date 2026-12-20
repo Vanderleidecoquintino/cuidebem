@@ -3105,8 +3105,16 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                 with st.container(border=True):
                                     ae1, ae2, ae3, ae4 = st.columns([2, 1, 1, 1])
                                     with ae1:
-                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}`")
+                                        _v_esp = _safe_float(d_e.get("valor_plantao"), 0.0)
+                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}` | **R$ {_v_esp:.2f}**")
                                         st.caption(f"Status: **{d_e.get('status_dia')}** ({d_e.get('origem_marcacao','')})")
+                                        _ec1, _ec2 = st.columns([2, 1])
+                                        with _ec1:
+                                            _nv_esp = st.number_input("Valor (R$)", min_value=0.0, value=float(_v_esp), step=10.0, key=f"esp_val_{d_e['id']}", label_visibility="collapsed")
+                                        with _ec2:
+                                            if st.button("💾", key=f"esp_svv_{d_e['id']}", help="Salvar valor (Admin Espelho)", width="stretch"):
+                                                atualizar_valor_dia_agenda(d_e["id"], _safe_float(_nv_esp, 0.0), origem="Admin Espelho")
+                                                st.rerun()
                                     with ae2:
                                         if st.button("✅ Cumprido", key=f"esp_ok_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Cumprido", origem="Manual (Admin Espelho)")
@@ -3118,6 +3126,9 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                     with ae4:
                                         if st.button("❌ Falta", key=f"esp_fl_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Falta", origem="Manual (Admin Espelho)")
+                                            st.rerun()
+                                        if st.button("🗑️ Excluir", key=f"esp_del_{d_e['id']}", width="stretch"):
+                                            excluir_dia_agenda(int(d_e["id"]))
                                             st.rerun()
 
                     # Bloco 3: Envio / Substituição rápida de documentos pelo Admin
