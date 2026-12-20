@@ -1018,7 +1018,18 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 with st.container(border=True):
                     ma1, ma2, ma3 = st.columns(3)
                     ma1.metric("Plantões Cumpridos", f"{qtd_cumpridos} / {qtd_total_ag}")
-                    ma2.metric("Valor por Plantão", f"R$ {val_por_plantao:.2f}")
+                    _vals_ativos_cuid = sorted({
+                        round(_safe_float(_dx.get("valor_plantao"), 0.0), 2)
+                        for _dx in agenda_dias
+                        if str(_dx.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")
+                    })
+                    if len(_vals_ativos_cuid) == 1:
+                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f}"
+                    elif len(_vals_ativos_cuid) > 1:
+                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f} – R$ {_vals_ativos_cuid[-1]:.2f}"
+                    else:
+                        _lbl_val_cuid = f"R$ {val_por_plantao:.2f}"
+                    ma2.metric("Valor por Plantão", _lbl_val_cuid)
                     ma3.metric("Saldo Acumulado (Pix)", f"R$ {saldo_liquido:.2f}")
                     if qtd_total_ag > 0:
                         st.progress(min(1.0, qtd_cumpridos / qtd_total_ag))
@@ -1054,7 +1065,8 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             _t_curto = "Diurno"
                         else:
                             _t_curto = _hr_r or "Turno"
-                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} {_ic_r})")
+                        _v_res = _safe_float(_d_r.get("valor_plantao"), 0.0)
+                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} — R$ {_v_res:.2f} {_ic_r})")
                 if _mapa_res_dia:
                     def _parse_dt_br(ds):
                         try:
