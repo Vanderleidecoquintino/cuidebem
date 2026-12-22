@@ -105,32 +105,56 @@ def _formatar_endereco(sol):
         partes.append(f"CEP {sol['cep_atendimento']}")
     return ", ".join(partes) if partes else f"{sol.get('bairro_atendimento', '')} - {sol.get('cidade_atendimento', '')}"
 
-def processar_imagem_upload(uploaded_file, max_dim=700):
-    """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
-    if not uploaded_file:
+def _ler_bytes_upload(uploaded_file):
+    """Lê os bytes de um UploadedFile / camera_input garantindo seek(0)."""
+    if uploaded_file is None:
+        return b""
+    try:
+        uploaded_file.seek(0)
+    except Exception:
+        pass
+    try:
+        data = uploaded_file.getvalue()
+        if data:
+            return bytes(data)
+    except Exception:
+        pass
+    try:
+        return bytes(uploaded_file.read() or b"")
+    except Exception:
+        return b""
+
+def processar_imagem_upload(uploaded_file, max_dim=1024):
+    """Converte qualquer imagem (JPG, PNG, WebP, etc.) para JPEG leve e orientado, com fallback seguro."""
+    if uploaded_file is None:
+        return None
+    raw_bytes = _ler_bytes_upload(uploaded_file)
+    if not raw_bytes:
         return None
     try:
-        raw_bytes = uploaded_file.getvalue()
         img = Image.open(io.BytesIO(raw_bytes))
         img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "P", "LA"):
+        if img.mode not in ("RGB", "L"):
             img = img.convert("RGB")
         img.thumbnail((max_dim, max_dim))
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-        return buf.getvalue()
+        img.save(buf, format="JPEG", quality=82, optimize=True)
+        out = buf.getvalue()
+        return out if out else raw_bytes
     except Exception:
-        return None
+        return raw_bytes
 
 def processar_documento_upload(uploaded_file):
-    """Aceita PDF ou foto da galeria; se for imagem, comprime para JPEG leve; se for PDF, mantém original."""
-    if not uploaded_file:
+    """Aceita PDF ou foto da galeria; se for imagem, comprime para JPEG leve; se for PDF ou outro, mantém original."""
+    if uploaded_file is None:
         return None
-    nome_orig = uploaded_file.name or "documento"
-    raw_bytes = uploaded_file.getvalue()
+    nome_orig = getattr(uploaded_file, "name", None) or "documento"
+    raw_bytes = _ler_bytes_upload(uploaded_file)
+    if not raw_bytes:
+        return None
     if nome_orig.lower().endswith(".pdf"):
         return (raw_bytes, nome_orig)
-    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1200)
+    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1280)
     if img_otimizada:
         base_nome = os.path.splitext(nome_orig)[0]
         return (img_otimizada, f"{base_nome}.jpg")
@@ -350,7 +374,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.0.10.8")
+    st.caption("Menu de Navegação — v10.0.10.9")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -1390,29 +1414,48 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             value=end_completo_c,
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
-                        st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
-                        selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
+                        st.caption("👇 Toque primeiro em **Take Photo** para capturar a selfie — se a câmera do navegador falhar, use o botão de envio pela galeria logo abaixo:")
+                        selfie_foto = st.camera_input(
+                            "Tire uma selfie ao vivo no local do atendimento *",
+                            key=f"cam_selfie_{sol_atual['id']}_{cuidador_logado['id']}",
+                        )
+                        selfie_fallback = st.file_uploader(
+                            "Alternativa: enviar foto da câmera/galeria (JPG/PNG)",
+                            type=["jpg", "jpeg", "png", "webp"],
+                            key=f"cam_fallback_{sol_atual['id']}_{cuidador_logado['id']}",
+                        )
+                        fonte_selfie = selfie_foto or selfie_fallback
+                        if fonte_selfie is not None:
+                            _tam_kb = round(len(_ler_bytes_upload(fonte_selfie)) / 1024, 1)
+                            st.caption(f"📎 Foto pronta para envio: `{getattr(fonte_selfie, 'name', 'selfie.jpg')}` ({_tam_kb} KB)")
 
-                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch"):
-                            if not selfie_foto:
-                                st.error("Toque primeiro no botão branco 'Take Photo' abaixo da câmera para capturar sua selfie antes de confirmar.")
+                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch", key=f"btn_conf_ponto_{sol_atual['id']}_{cuidador_logado['id']}"):
+                            if fonte_selfie is None:
+                                st.error("Capture uma selfie com **Take Photo** ou selecione uma foto na alternativa acima antes de confirmar.")
                             else:
-                                registrar_ponto_facial(
-                                    solicitacao_id=sol_atual["id"],
-                                    cuidador_id=cuidador_logado["id"],
-                                    tipo_registro=tipo_ponto,
-                                    localizacao_gps=gps_info or end_completo_c,
-                                    selfie_bytes=selfie_foto.getvalue(),
-                                    observacao=obs_ponto or "Registro confirmado dentro do horário.",
-                                )
-                                if "Check-out" in tipo_ponto:
-                                    marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
-                                    if marcou:
-                                        st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
-                                    else:
-                                        st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                selfie_bytes_proc = processar_imagem_upload(fonte_selfie, max_dim=900)
+                                if not selfie_bytes_proc:
+                                    st.error("Não foi possível ler a imagem enviada (arquivo vazio ou corrompido). Tente novamente.")
                                 else:
-                                    st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                    try:
+                                        registrar_ponto_facial(
+                                            solicitacao_id=sol_atual["id"],
+                                            cuidador_id=cuidador_logado["id"],
+                                            tipo_registro=tipo_ponto,
+                                            localizacao_gps=gps_info or end_completo_c,
+                                            selfie_bytes=selfie_bytes_proc,
+                                            observacao=obs_ponto or "Registro confirmado dentro do horário.",
+                                        )
+                                        if "Check-out" in tipo_ponto:
+                                            marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
+                                            if marcou:
+                                                st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
+                                            else:
+                                                st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                        else:
+                                            st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                    except Exception as exc_pt:
+                                        st.error(f"Erro ao salvar o ponto no banco de dados: {exc_pt}")
 
                 with c_p2:
                     with st.container(border=True):
@@ -3143,6 +3186,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                             esp_up_end = st.file_uploader("Comprovante de Endereço", key=f"esp_up_end_{c_esp_sel['id']}")
                             esp_up_cert = st.file_uploader("Certificado / COREN", key=f"esp_up_cert_{c_esp_sel['id']}")
                         if st.button("💾 Salvar Documentos Enviados", key=f"esp_btn_docs_{c_esp_sel['id']}", width="stretch"):
+                          try:
                             atualizar_cuidador_completo_admin(
                                 cuidador_id=c_esp_sel["id"],
                                 nome=c_esp_sel["nome"],
@@ -3165,6 +3209,8 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                             )
                             st.success("Documentos salvos no perfil do cuidador!")
                             st.rerun()
+                          except Exception as exc_docs:
+                            st.error(f"Erro ao salvar documentos: {exc_docs}")
 
         if sub_admins is not None:
             with sub_admins:

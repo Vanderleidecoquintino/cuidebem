@@ -100,6 +100,7 @@ def _garantir_colunas_pg(cur):
         ("coren_numero", "TEXT DEFAULT ''"),
         ("tipo_pix", "TEXT DEFAULT 'CPF'"),
         ("chave_pix", "TEXT DEFAULT ''"),
+        ("preferencia_escala", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_cuidadores:
         cur.execute(f"ALTER TABLE cuidadores ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -115,6 +116,8 @@ def _garantir_colunas_sqlite(cur):
         cur.execute("ALTER TABLE cuidadores ADD COLUMN tipo_pix TEXT DEFAULT 'CPF'")
     if "chave_pix" not in cols_c:
         cur.execute("ALTER TABLE cuidadores ADD COLUMN chave_pix TEXT DEFAULT ''")
+    if "preferencia_escala" not in cols_c:
+        cur.execute("ALTER TABLE cuidadores ADD COLUMN preferencia_escala TEXT DEFAULT ''")
 
     cols_s = [r[1] for r in cur.execute("PRAGMA table_info(solicitacoes)").fetchall()]
     novas_s = [
@@ -1052,14 +1055,20 @@ def excluir_registro_ponto(registro_id):
 
 
 def atualizar_preferencia_escala_cuidador(cuidador_id, preferencia_escala):
-    conn = _conn()
+    p = _ph()
+    conn = _get_conn()
     cur = conn.cursor()
     try:
-        cur.execute("ALTER TABLE cuidadores ADD COLUMN preferencia_escala TEXT DEFAULT ''")
+        if USE_PG:
+            cur.execute("ALTER TABLE cuidadores ADD COLUMN IF NOT EXISTS preferencia_escala TEXT DEFAULT ''")
+        else:
+            cols = [r[1] for r in cur.execute("PRAGMA table_info(cuidadores)").fetchall()]
+            if "preferencia_escala" not in cols:
+                cur.execute("ALTER TABLE cuidadores ADD COLUMN preferencia_escala TEXT DEFAULT ''")
     except Exception:
         pass
     cur.execute(
-        "UPDATE cuidadores SET preferencia_escala = ? WHERE id = ?",
+        f"UPDATE cuidadores SET preferencia_escala = {p} WHERE id = {p}",
         (str(preferencia_escala or "").strip(), int(cuidador_id)),
     )
     conn.commit()
