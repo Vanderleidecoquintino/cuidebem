@@ -168,10 +168,9 @@ Equipe CuidaBem""")
         return False
 
 st.markdown("""
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
     html, body, [class*="css"] {
         font-family: 'Plus Jakarta Sans', sans-serif;
     }
@@ -254,10 +253,10 @@ st.markdown("""
     }
     .hero-title {
         color: #0F293A;
-        font-size: 1.45rem;
-        font-weight: 600;
-        line-height: 1.3;
-        margin: 0 0 10px 0;
+        font-size: 2.05rem;
+        font-weight: 700;
+        line-height: 1.2;
+        margin: 0 0 12px 0;
     }
     .hero-subtitle {
         color: #475569;
@@ -284,6 +283,7 @@ st.markdown("""
     .pillar-card {
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
+        border-top: 4px solid #1B4965;
         border-radius: 12px;
         padding: 20px;
         height: 100%;
@@ -350,7 +350,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.0.10.6")
+    st.caption("Menu de Navegação — v10.0.10.8")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -372,7 +372,7 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
         st.markdown("""
         <div style="background: linear-gradient(135deg, #1B4965 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 32px 24px; text-align: center; margin-bottom: 16px;">
             <div style="font-size: 2.6rem; margin-bottom: 8px;">🤝🩺💙</div>
-            <h3 style="margin: 0 0 8px 0; color: #FFFFFF; font-size: 1.35rem; font-weight: 600;">Cuidado Humanizado e Gerenciado</h3>
+            <h3 style="margin: 0 0 8px 0; color: #FFFFFF;">Cuidado Humanizado e Gerenciado</h3>
             <p style="font-size: 0.92rem; color: #E2E8F0; margin-bottom: 12px;">
                 A CuidaBem seleciona, escala e acompanha os profissionais para que sua família tenha tranquilidade total.
             </p>
@@ -1160,7 +1160,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     else:
                         idx_t = 0 if not hr_atual_d else 3
 
-                    with st.container(border=True):
+                    with st.expander(f"{icone} {d_item.get('data_plantao')} — {hr_atual_d} ({st_d})", expanded=False):
                         st.markdown(f"**{icone} {d_item.get('data_plantao')}** — `{hr_atual_d}`")
                         st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {_safe_float(d_item.get('valor_plantao'), 0.0):.2f}")
 
@@ -3102,7 +3102,8 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                         else:
                             for d_e in ag_esp:
                                 ic_e = "✅" if d_e.get("status_dia") == "Cumprido" else ("❌" if d_e.get("status_dia") == "Falta" else "⏳")
-                                with st.container(border=True):
+                                _v_esp_lbl = _safe_float(d_e.get("valor_plantao"), 0.0)
+                                with st.expander(f"{ic_e} {d_e.get('data_plantao')} — {d_e.get('horario_previsto')} | R$ {_v_esp_lbl:.2f} ({d_e.get('status_dia')})", expanded=False):
                                     ae1, ae2, ae3, ae4 = st.columns([2, 1, 1, 1])
                                     with ae1:
                                         _v_esp = _safe_float(d_e.get("valor_plantao"), 0.0)
