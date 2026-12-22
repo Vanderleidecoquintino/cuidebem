@@ -169,38 +169,18 @@ Equipe CuidaBem""")
 
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap');
 
-    html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', sans-serif;
-    }
-
-    /* DM Sans nos cards, expanders e blocos de clientes (preservando ícones) */
-    [data-testid="stExpander"],
-    [data-testid="stExpander"] summary,
-    [data-testid="stExpanderDetails"],
-    [data-testid="stVerticalBlockBorderWrapper"],
-    .card-cliente,
-    .secao-clientes,
-    .secao-clientes * {
+    html, body, [class*="css"], [data-testid="stAppViewContainer"], .stMarkdown, p, span, label, button, input, select, textarea {
         font-family: 'DM Sans', sans-serif !important;
     }
-    [data-testid="stExpanderDetails"] p,
-    [data-testid="stExpanderDetails"] span,
-    [data-testid="stExpanderDetails"] label,
-    .card-cliente p,
-    .card-cliente span,
-    .secao-clientes p,
-    .secao-clientes span,
-    .secao-clientes label {
-        font-weight: 400;
-        letter-spacing: -0.01em;
+
+    h1, h2, h3, h4, h5, h6, .hero-title, .pillar-card h4 {
+        font-family: 'Outfit', sans-serif !important;
+        letter-spacing: -0.02em;
     }
-    [data-testid="stExpander"] summary p,
-    .card-cliente h1, .card-cliente h2, .card-cliente h3, .card-cliente strong,
-    .secao-clientes h1, .secao-clientes h2, .secao-clientes h3, .secao-clientes strong {
-        font-weight: 600;
-    }
+
+    /* Mantém os ícones do Streamlit intactos */
     .material-icons,
     [data-testid="stIconMaterial"],
     [data-testid="stExpander"] svg:not(.lucide) {
