@@ -1,0 +1,22 @@
+CuidaBem - Versao 10.10.10
+
+Arquivos incluidos:
+- app.py: aplicativo atualizado.
+- database.py: arquivo original mantido, sem alteracoes no esquema ou nas funcoes do banco.
+
+Correcoes desta versao:
+- Conversao de imagens mais robusta para JPEG, incluindo RGB, RGBA, escala de cinza, paleta e CMYK.
+- Tratamento da orientacao EXIF e reducao do tamanho das imagens.
+- Mensagem de erro visivel quando uma imagem nao pode ser processada.
+- Foto oficial passa a ser validada antes de concluir o cadastro do cuidador.
+- Selfie da camera passa pelo mesmo processamento/normalizacao antes de ser gravada.
+- Previa da selfie capturada e mensagens mais claras para problemas de permissao/captura.
+- Erros na gravacao do check-in/check-out facial passam a ser exibidos.
+- Versao 10.10.10 identificada no titulo e na interface.
+
+Validacoes executadas:
+- Compilacao Python (py_compile) de app.py e database.py.
+- Teste simples de conversao de imagens em modos RGB, RGBA, L, P e CMYK.
+
+Observacao importante sobre a camera:
+O navegador precisa ter permissao para acessar a camera e o site deve estar publicado em HTTPS (ou localhost). O codigo nao consegue conceder permissao ao Android/navegador. Se a camera continuar sem abrir, verifique a permissao de camera do Chrome e a configuracao HTTPS da hospedagem.

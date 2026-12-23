@@ -72,8 +72,10 @@ from database import (
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
+APP_VERSION = "10.10.10"
+
 st.set_page_config(
-    page_title="CuidaBem | Gestão Profissional de Cuidadores",
+    page_title=f"CuidaBem v{APP_VERSION} | Gestão Profissional de Cuidadores",
     page_icon="🩺",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -81,6 +83,7 @@ st.set_page_config(
 
 init_db()
 cfg = obter_configs()
+st.caption(f"CuidaBem • versão {APP_VERSION}")
 
 def _to_bytes(data):
     """Garante que dados binários (ex.: memoryview do PostgreSQL) virem bytes puros."""
@@ -105,39 +108,40 @@ def _formatar_endereco(sol):
         partes.append(f"CEP {sol['cep_atendimento']}")
     return ", ".join(partes) if partes else f"{sol.get('bairro_atendimento', '')} - {sol.get('cidade_atendimento', '')}"
 
-def _ler_bytes_upload(uploaded_file):
-    if uploaded_file is None:
-        return b""
-    try:
-        uploaded_file.seek(0)
-    except Exception:
-        pass
-    try:
-        data = uploaded_file.getvalue()
-        if data:
-            return bytes(data)
-    except Exception:
-        pass
-    try:
-        return bytes(uploaded_file.read() or b"")
-    except Exception:
-        return b""
-
 def processar_imagem_upload(uploaded_file, max_dim=700):
-    """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
+    """Normaliza imagens de celular/galeria/câmera para JPEG leve e compatível."""
     if not uploaded_file:
         return None
+
     try:
         raw_bytes = uploaded_file.getvalue()
-        img = Image.open(io.BytesIO(raw_bytes))
-        img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "P", "LA"):
-            img = img.convert("RGB")
-        img.thumbnail((max_dim, max_dim))
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-        return buf.getvalue()
-    except Exception:
+        if not raw_bytes:
+            raise ValueError("O arquivo recebido está vazio.")
+
+        # Reabre a partir dos bytes para não depender do cursor interno do UploadedFile.
+        with Image.open(io.BytesIO(raw_bytes)) as imagem_original:
+            imagem_original.load()
+            img = ImageOps.exif_transpose(imagem_original)
+            # JPEG não aceita transparência, paleta, CMYK, escala de cinza etc.
+            # Converter todos os modos para RGB evita falhas com fotos de celulares.
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            img.thumbnail((max_dim, max_dim))
+
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=88, optimize=True)
+            resultado = buf.getvalue()
+
+        if not resultado:
+            raise ValueError("Não foi possível gerar a imagem convertida.")
+        return resultado
+
+    except Exception as erro:
+        nome = getattr(uploaded_file, "name", "imagem") or "imagem"
+        st.error(
+            f"Não foi possível processar a foto '{nome}'. "
+            f"Tente enviar JPG ou PNG. Detalhe: {erro}"
+        )
         return None
 
 def processar_documento_upload(uploaded_file):
@@ -153,15 +157,6 @@ def processar_documento_upload(uploaded_file):
         base_nome = os.path.splitext(nome_orig)[0]
         return (img_otimizada, f"{base_nome}.jpg")
     return (raw_bytes, nome_orig)
-
-
-def _diag_upload(label, up):
-    if up is None:
-        return
-    raw = _ler_bytes_upload(up)
-    mime = getattr(up, "type", "") or "desconhecido"
-    nome = getattr(up, "name", "arquivo")
-    st.caption(f"📎 {label}: `{nome}` | tipo: `{mime}` | {len(raw)} bytes")
 
 def enviar_email_verificacao(destinatario, nome, codigo):
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -377,7 +372,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.0.10.10")
+    st.caption("Menu de Navegação — v9.2.1")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -654,7 +649,6 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                             plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
 
                         pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
-                        _diag_upload("Foto paciente", pac_foto_up)
 
                         necessidades = []
                         if rotina_alzheimer:
@@ -854,7 +848,6 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                 st.caption("Envie cada item separadamente. Aguarde o nome do arquivo aparecer abaixo do botão antes de enviar o formulário.")
 
                 foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", key="cad_foto_rosto")
-                _diag_upload("Foto oficial", foto_upload)
 
                 up_c1, up_c2 = st.columns(2)
                 with up_c1:
@@ -877,48 +870,53 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                         st.error("Para categorias de Enfermagem, informe o número do COREN.")
                     elif not aceite_bio:
                         st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
+                    elif not foto_upload:
+                        st.error("Envie a Foto Oficial de Rosto para concluir o cadastro.")
                     else:
-                        foto_bytes = processar_imagem_upload(foto_upload) if foto_upload else None
-                        rg_pack = processar_documento_upload(rg_upload)
-                        end_pack = processar_documento_upload(endereco_upload)
-                        ant_pack = processar_documento_upload(antecedentes_upload)
-                        cert_pack = processar_documento_upload(certificado_upload)
-
-                        ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
-                            nome=nome,
-                            cpf=cpf,
-                            email=email_cad,
-                            senha=senha_cad,
-                            telefone=telefone,
-                            cidade=cidade,
-                            bairro=bairro,
-                            experiencia_anos=int(experiencia),
-                            especialidades=", ".join(especialidades),
-                            valor_repasse_plantao=float(valor_rep),
-                            curso_info=curso,
-                            bio=bio,
-                            foto_bytes=foto_bytes,
-                            doc_rg_bytes=rg_pack[0] if rg_pack else None,
-                            doc_rg_nome=rg_pack[1] if rg_pack else None,
-                            doc_endereco_bytes=end_pack[0] if end_pack else None,
-                            doc_endereco_nome=end_pack[1] if end_pack else None,
-                            doc_antecedentes_bytes=ant_pack[0] if ant_pack else None,
-                            doc_antecedentes_nome=ant_pack[1] if ant_pack else None,
-                            doc_certificado_bytes=cert_pack[0] if cert_pack else None,
-                            doc_certificado_nome=cert_pack[1] if cert_pack else None,
-                            aceite_biometria=1,
-                            categoria_profissional=categoria_cad,
-                            coren_numero=coren_cad.strip(),
-                        )
-                        if not ok:
-                            st.error(msg_cad)
+                        foto_bytes = processar_imagem_upload(foto_upload)
+                        if not foto_bytes:
+                            st.error("A foto oficial não pôde ser processada. Escolha outra imagem JPG ou PNG e tente novamente.")
                         else:
-                            enviado_smtp = enviar_email_verificacao(email_cad, nome, codigo_gerado)
-                            st.session_state["email_pendente_verif"] = email_cad.strip().lower()
-                            if enviado_smtp:
-                                st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
+                            rg_pack = processar_documento_upload(rg_upload)
+                            end_pack = processar_documento_upload(endereco_upload)
+                            ant_pack = processar_documento_upload(antecedentes_upload)
+                            cert_pack = processar_documento_upload(certificado_upload)
+
+                            ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
+                                nome=nome,
+                                cpf=cpf,
+                                email=email_cad,
+                                senha=senha_cad,
+                                telefone=telefone,
+                                cidade=cidade,
+                                bairro=bairro,
+                                experiencia_anos=int(experiencia),
+                                especialidades=", ".join(especialidades),
+                                valor_repasse_plantao=float(valor_rep),
+                                curso_info=curso,
+                                bio=bio,
+                                foto_bytes=foto_bytes,
+                                doc_rg_bytes=rg_pack[0] if rg_pack else None,
+                                doc_rg_nome=rg_pack[1] if rg_pack else None,
+                                doc_endereco_bytes=end_pack[0] if end_pack else None,
+                                doc_endereco_nome=end_pack[1] if end_pack else None,
+                                doc_antecedentes_bytes=ant_pack[0] if ant_pack else None,
+                                doc_antecedentes_nome=ant_pack[1] if ant_pack else None,
+                                doc_certificado_bytes=cert_pack[0] if cert_pack else None,
+                                doc_certificado_nome=cert_pack[1] if cert_pack else None,
+                                aceite_biometria=1,
+                                categoria_profissional=categoria_cad,
+                                coren_numero=coren_cad.strip(),
+                            )
+                            if not ok:
+                                st.error(msg_cad)
                             else:
-                                st.success(f"{msg_cad} Use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
+                                enviado_smtp = enviar_email_verificacao(email_cad, nome, codigo_gerado)
+                                st.session_state["email_pendente_verif"] = email_cad.strip().lower()
+                                if enviado_smtp:
+                                    st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
+                                else:
+                                    st.success(f"{msg_cad} Use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
 
         with tab_verificar_email:
             with st.container(border=True):
@@ -1039,7 +1037,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
 
                 qtd_cumpridos = sum(1 for d in agenda_dias if d.get("status_dia") == "Cumprido")
                 qtd_total_ag = len(agenda_dias)
-                saldo_base = sum((val_por_plantao if d.get("valor_plantao") is None else _safe_float(d.get("valor_plantao"), 0.0)) for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                saldo_base = sum(float(d.get("valor_plantao") or val_por_plantao) for d in agenda_dias if d.get("status_dia") == "Cumprido")
                 ocs_cuid = [o for o in listar_ocorrencias_plantao(sol_ag_sel["id"]) if int(o.get("cuidador_id") or 0) == int(cuidador_logado["id"])]
                 ajuste_ocs = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_cuid)
                 saldo_liquido = max(0.0, saldo_base + ajuste_ocs)
@@ -1047,18 +1045,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 with st.container(border=True):
                     ma1, ma2, ma3 = st.columns(3)
                     ma1.metric("Plantões Cumpridos", f"{qtd_cumpridos} / {qtd_total_ag}")
-                    _vals_ativos_cuid = sorted({
-                        round(_safe_float(_dx.get("valor_plantao"), 0.0), 2)
-                        for _dx in agenda_dias
-                        if str(_dx.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")
-                    })
-                    if len(_vals_ativos_cuid) == 1:
-                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f}"
-                    elif len(_vals_ativos_cuid) > 1:
-                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f} – R$ {_vals_ativos_cuid[-1]:.2f}"
-                    else:
-                        _lbl_val_cuid = f"R$ {val_por_plantao:.2f}"
-                    ma2.metric("Valor por Plantão", _lbl_val_cuid)
+                    ma2.metric("Valor por Plantão", f"R$ {val_por_plantao:.2f}")
                     ma3.metric("Saldo Acumulado (Pix)", f"R$ {saldo_liquido:.2f}")
                     if qtd_total_ag > 0:
                         st.progress(min(1.0, qtd_cumpridos / qtd_total_ag))
@@ -1094,8 +1081,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             _t_curto = "Diurno"
                         else:
                             _t_curto = _hr_r or "Turno"
-                        _v_res = _safe_float(_d_r.get("valor_plantao"), 0.0)
-                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} — R$ {_v_res:.2f} {_ic_r})")
+                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} {_ic_r})")
                 if _mapa_res_dia:
                     def _parse_dt_br(ds):
                         try:
@@ -1189,9 +1175,9 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     else:
                         idx_t = 0 if not hr_atual_d else 3
 
-                    with st.expander(f"{icone} {d_item.get('data_plantao')} — {hr_atual_d} ({st_d})", expanded=False):
+                    with st.container(border=True):
                         st.markdown(f"**{icone} {d_item.get('data_plantao')}** — `{hr_atual_d}`")
-                        st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {_safe_float(d_item.get('valor_plantao'), 0.0):.2f}")
+                        st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {float(d_item.get('valor_plantao') or 0):.2f}")
 
                         turno_dia_sel = st.radio(
                             "Turno / Escala:",
@@ -1419,29 +1405,42 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             value=end_completo_c,
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
-                        st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
-                        selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
+                        st.caption("👇 Permita o acesso à câmera no navegador, capture a selfie e depois confirme o registro.")
+                        selfie_foto = st.camera_input(
+                            "Tire uma selfie ao vivo no local do atendimento *",
+                            key=f"selfie_ponto_{sol_atual['id']}_{cuidador_logado['id']}_{tipo_ponto}",
+                        )
+
+                        if selfie_foto:
+                            st.image(selfie_foto, caption="Prévia da selfie capturada", width=220)
 
                         if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch"):
                             if not selfie_foto:
-                                st.error("Toque primeiro no botão branco 'Take Photo' abaixo da câmera para capturar sua selfie antes de confirmar.")
+                                st.error("A câmera ainda não entregou uma foto. Verifique a permissão de câmera do navegador e capture a selfie novamente.")
                             else:
-                                registrar_ponto_facial(
-                                    solicitacao_id=sol_atual["id"],
-                                    cuidador_id=cuidador_logado["id"],
-                                    tipo_registro=tipo_ponto,
-                                    localizacao_gps=gps_info or end_completo_c,
-                                    selfie_bytes=selfie_foto.getvalue(),
-                                    observacao=obs_ponto or "Registro confirmado dentro do horário.",
-                                )
-                                if "Check-out" in tipo_ponto:
-                                    marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
-                                    if marcou:
-                                        st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
-                                    else:
-                                        st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                selfie_bytes = processar_imagem_upload(selfie_foto, max_dim=1000)
+                                if not selfie_bytes:
+                                    st.error("A selfie foi capturada, mas não pôde ser processada. Tente tirar outra foto.")
                                 else:
-                                    st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                    try:
+                                        registrar_ponto_facial(
+                                            solicitacao_id=sol_atual["id"],
+                                            cuidador_id=cuidador_logado["id"],
+                                            tipo_registro=tipo_ponto,
+                                            localizacao_gps=gps_info or end_completo_c,
+                                            selfie_bytes=selfie_bytes,
+                                            observacao=obs_ponto or "Registro confirmado dentro do horário.",
+                                        )
+                                        if "Check-out" in tipo_ponto:
+                                            marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
+                                            if marcou:
+                                                st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
+                                            else:
+                                                st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                        else:
+                                            st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+                                    except Exception as erro:
+                                        st.error(f"Não foi possível gravar o registro facial no banco de dados: {erro}")
 
                 with c_p2:
                     with st.container(border=True):
@@ -1578,7 +1577,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     for mc in contratos_lista[:5]:
                         ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
                         cump = sum(1 for d in ag if d.get("status_dia") == "Cumprido")
-                        saldo_c = sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ag if d.get("status_dia") == "Cumprido")
+                        saldo_c = sum(float(d.get("valor_plantao") or 0.0) for d in ag if d.get("status_dia") == "Cumprido")
                         prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
                         prox_txt = f"{prox.get('data_plantao')} ({prox.get('horario_previsto')})" if prox else "sem datas previstas pendentes"
                         diario_mc = listar_diario(mc["id"])[:5]
@@ -1607,7 +1606,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             for d in ag:
                                 if d.get("status_dia") == "Cumprido":
                                     total_cump += 1
-                                    saldo_est += _safe_float(d.get("valor_plantao"), 0.0)
+                                    saldo_est += float(d.get("valor_plantao") or 0.0)
                         pix_info = (
                             f"Chave Pix cadastrada ({cuidador_obj.get('tipo_pix','CPF')}): `{ch}`."
                             if ch else "⚠️ Você ainda não cadastrou sua Chave Pix no topo da Área do Cuidador."
@@ -2280,7 +2279,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                         "ID": int(_r_t["id"]),
                                                         "Data": str(_r_t.get("data_plantao") or "").strip(),
                                                         "Turno / Escala": str(_r_t.get("horario_previsto") or "Diurno (07h00 – 19h00)").strip(),
-                                                        "Valor (R$)": _safe_float(_r_t.get("valor_plantao"), 0.0),
+                                                        "Valor (R$)": float(_r_t.get("valor_plantao") or 0.0),
                                                         "Status": str(_r_t.get("status_dia") or "Previsto").strip(),
                                                     })
                                                 _df_tbl = pd.DataFrame(_rows_tbl)
@@ -2510,8 +2509,8 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                             ativos_c = [d for d in ag_c if str(d.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
                                             cump = sum(1 for d in ativos_c if d.get("status_dia") == "Cumprido")
                                             falt = sum(1 for d in ag_c if d.get("status_dia") == "Falta")
-                                            s_prev_tbl = round(sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ativos_c), 2)
-                                            s_base = round(sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
+                                            s_prev_tbl = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c), 2)
+                                            s_base = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
                                             aj_c = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_sol if int(o.get("cuidador_id") or 0) == int(c_px["id"]))
                                             s_liq = max(0.0, s_base + aj_c)
                                             ch_px = (c_px.get("chave_pix") or "").strip() or "Não cadastrada"
@@ -2783,7 +2782,6 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                             "Subir / Trocar Foto Oficial",
                             key=f"up_foto_{p['id']}",
                         )
-                        _diag_upload("Nova foto admin", nova_foto_up)
 
                     with c_dados:
                         verif_txt = "✅ E-mail Verificado" if p.get("email_verificado") else "⚠️ E-mail Pendente"
@@ -3132,20 +3130,11 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                         else:
                             for d_e in ag_esp:
                                 ic_e = "✅" if d_e.get("status_dia") == "Cumprido" else ("❌" if d_e.get("status_dia") == "Falta" else "⏳")
-                                _v_esp_lbl = _safe_float(d_e.get("valor_plantao"), 0.0)
-                                with st.expander(f"{ic_e} {d_e.get('data_plantao')} — {d_e.get('horario_previsto')} | R$ {_v_esp_lbl:.2f} ({d_e.get('status_dia')})", expanded=False):
+                                with st.container(border=True):
                                     ae1, ae2, ae3, ae4 = st.columns([2, 1, 1, 1])
                                     with ae1:
-                                        _v_esp = _safe_float(d_e.get("valor_plantao"), 0.0)
-                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}` | **R$ {_v_esp:.2f}**")
+                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}`")
                                         st.caption(f"Status: **{d_e.get('status_dia')}** ({d_e.get('origem_marcacao','')})")
-                                        _ec1, _ec2 = st.columns([2, 1])
-                                        with _ec1:
-                                            _nv_esp = st.number_input("Valor (R$)", min_value=0.0, value=float(_v_esp), step=10.0, key=f"esp_val_{d_e['id']}", label_visibility="collapsed")
-                                        with _ec2:
-                                            if st.button("💾", key=f"esp_svv_{d_e['id']}", help="Salvar valor (Admin Espelho)", width="stretch"):
-                                                atualizar_valor_dia_agenda(d_e["id"], _safe_float(_nv_esp, 0.0), origem="Admin Espelho")
-                                                st.rerun()
                                     with ae2:
                                         if st.button("✅ Cumprido", key=f"esp_ok_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Cumprido", origem="Manual (Admin Espelho)")
@@ -3157,9 +3146,6 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                     with ae4:
                                         if st.button("❌ Falta", key=f"esp_fl_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Falta", origem="Manual (Admin Espelho)")
-                                            st.rerun()
-                                        if st.button("🗑️ Excluir", key=f"esp_del_{d_e['id']}", width="stretch"):
-                                            excluir_dia_agenda(int(d_e["id"]))
                                             st.rerun()
 
                     # Bloco 3: Envio / Substituição rápida de documentos pelo Admin

@@ -1052,7 +1052,7 @@ def excluir_registro_ponto(registro_id):
 
 
 def atualizar_preferencia_escala_cuidador(cuidador_id, preferencia_escala):
-    conn = _get_conn()
+    conn = _conn()
     cur = conn.cursor()
     try:
         cur.execute("ALTER TABLE cuidadores ADD COLUMN preferencia_escala TEXT DEFAULT ''")
