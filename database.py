@@ -65,6 +65,10 @@ def _blob(data):
         return None
     if isinstance(data, memoryview):
         data = bytes(data)
+    elif isinstance(data, bytearray):
+        data = bytes(data)
+    if not isinstance(data, (bytes,)):
+        return None
     return psycopg2.Binary(data) if USE_PG else sqlite3.Binary(data)
 
 

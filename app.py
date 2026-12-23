@@ -7,6 +7,7 @@ from email.message import EmailMessage
 from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from datetime import date, datetime, timedelta
 import math
 
@@ -72,10 +73,8 @@ from database import (
 )
 from pdf_generator import gerar_contrato_agencia_pdf
 
-APP_VERSION = "10.10.10"
-
 st.set_page_config(
-    page_title=f"CuidaBem v{APP_VERSION} | Gestão Profissional de Cuidadores",
+    page_title="CuidaBem | Gestão Profissional de Cuidadores",
     page_icon="🩺",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -83,7 +82,6 @@ st.set_page_config(
 
 init_db()
 cfg = obter_configs()
-st.caption(f"CuidaBem • versão {APP_VERSION}")
 
 def _to_bytes(data):
     """Garante que dados binários (ex.: memoryview do PostgreSQL) virem bytes puros."""
@@ -108,55 +106,196 @@ def _formatar_endereco(sol):
         partes.append(f"CEP {sol['cep_atendimento']}")
     return ", ".join(partes) if partes else f"{sol.get('bairro_atendimento', '')} - {sol.get('cidade_atendimento', '')}"
 
-def processar_imagem_upload(uploaded_file, max_dim=700):
-    """Normaliza imagens de celular/galeria/câmera para JPEG leve e compatível."""
-    if not uploaded_file:
+def _ler_bytes_upload(uploaded_file):
+    """Lê bytes de UploadedFile / camera_input de forma idempotente, segura contra reruns e ponteiro zerado."""
+    if uploaded_file is None:
+        return b""
+    try:
+        uploaded_file.seek(0)
+    except Exception:
+        pass
+    try:
+        data = uploaded_file.getvalue()
+        if data:
+            return bytes(data)
+    except Exception:
+        pass
+    try:
+        return bytes(uploaded_file.read() or b"")
+    except Exception:
+        return b""
+
+
+def _tentar_abrir_pillow(raw_bytes):
+    """Tenta abrir imagem com Pillow (incluindo HEIC/HEIF se pillow-heif estiver instalado)."""
+    try:
+        return Image.open(io.BytesIO(raw_bytes))
+    except Exception:
+        pass
+    try:
+        import pillow_heif  # type: ignore
+        pillow_heif.register_heif_opener()
+        return Image.open(io.BytesIO(raw_bytes))
+    except Exception:
         return None
+
+
+def processar_imagem_upload(uploaded_file, max_dim=1024, qualidade=80, max_bytes_alvo=900 * 1024):
+    """Converte imagens (JPG, PNG, WebP, BMP, TIFF, HEIC/HEIF) para JPEG orientado e comprimido."""
+    if uploaded_file is None:
+        return None
+    raw_bytes = uploaded_file if isinstance(uploaded_file, (bytes, bytearray, memoryview)) else _ler_bytes_upload(uploaded_file)
+    if isinstance(raw_bytes, memoryview):
+        raw_bytes = bytes(raw_bytes)
+    if not raw_bytes:
+        return None
+
+    img = _tentar_abrir_pillow(raw_bytes)
+    if img is None:
+        return raw_bytes
 
     try:
-        raw_bytes = uploaded_file.getvalue()
-        if not raw_bytes:
-            raise ValueError("O arquivo recebido está vazio.")
-
-        # Reabre a partir dos bytes para não depender do cursor interno do UploadedFile.
-        with Image.open(io.BytesIO(raw_bytes)) as imagem_original:
-            imagem_original.load()
-            img = ImageOps.exif_transpose(imagem_original)
-            # JPEG não aceita transparência, paleta, CMYK, escala de cinza etc.
-            # Converter todos os modos para RGB evita falhas com fotos de celulares.
-            if img.mode != "RGB":
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ("RGB", "L"):
+            if "A" in img.getbands():
+                fundo = Image.new("RGB", img.size, (255, 255, 255))
+                img_rgba = img.convert("RGBA")
+                fundo.paste(img_rgba, mask=img_rgba.split()[-1])
+                img = fundo
+            else:
                 img = img.convert("RGB")
-            img.thumbnail((max_dim, max_dim))
+        img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
 
+        q = int(qualidade)
+        out = b""
+        while q >= 45:
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=88, optimize=True)
-            resultado = buf.getvalue()
+            img.save(buf, format="JPEG", quality=q, optimize=True)
+            out = buf.getvalue()
+            if len(out) <= max_bytes_alvo:
+                break
+            q -= 10
+        return out if out else raw_bytes
+    except Exception:
+        return raw_bytes
 
-        if not resultado:
-            raise ValueError("Não foi possível gerar a imagem convertida.")
-        return resultado
-
-    except Exception as erro:
-        nome = getattr(uploaded_file, "name", "imagem") or "imagem"
-        st.error(
-            f"Não foi possível processar a foto '{nome}'. "
-            f"Tente enviar JPG ou PNG. Detalhe: {erro}"
-        )
-        return None
 
 def processar_documento_upload(uploaded_file):
-    """Aceita PDF ou foto da galeria; se for imagem, comprime para JPEG leve; se for PDF, mantém original."""
-    if not uploaded_file:
+    """Processa PDF ou imagem da galeria mantendo compatibilidade com SQLite/PostgreSQL."""
+    if uploaded_file is None:
         return None
-    nome_orig = uploaded_file.name or "documento"
-    raw_bytes = uploaded_file.getvalue()
-    if nome_orig.lower().endswith(".pdf"):
+    nome_orig = getattr(uploaded_file, "name", None) or "documento"
+    raw_bytes = _ler_bytes_upload(uploaded_file)
+    if not raw_bytes:
+        return None
+    mime_orig = (getattr(uploaded_file, "type", "") or "").lower()
+    if nome_orig.lower().endswith(".pdf") or "pdf" in mime_orig:
         return (raw_bytes, nome_orig)
-    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1200)
+    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1280, qualidade=82, max_bytes_alvo=1500 * 1024)
     if img_otimizada:
         base_nome = os.path.splitext(nome_orig)[0]
         return (img_otimizada, f"{base_nome}.jpg")
     return (raw_bytes, nome_orig)
+
+
+def _diag_upload(label, up):
+    """Exibe diagnóstico compacto do arquivo recebido pelo navegador."""
+    if up is None:
+        return
+    raw = _ler_bytes_upload(up)
+    mime = getattr(up, "type", "") or "desconhecido"
+    nome = getattr(up, "name", "arquivo")
+    st.caption(f"📎 {label}: `{nome}` | tipo: `{mime}` | {len(raw)} bytes")
+
+
+def render_webrtc_camera_embed(key_prefix="webrtc_cam"):
+    """Componente HTML/JS WebRTC para captura de selfie em Android/iframe com fallback de galeria."""
+    html_code = f"""
+    <div style="font-family: 'Plus Jakarta Sans', sans-serif; border: 1px solid #CBD5E1; border-radius: 12px; padding: 12px; background: #F8FAFC;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <button type="button" id="{key_prefix}_start" style="background:#1B4965;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">📷 Abrir Câmera (WebRTC)</button>
+        <button type="button" id="{key_prefix}_snap" disabled style="background:#0F766E;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">📸 Capturar Foto</button>
+        <button type="button" id="{key_prefix}_stop" disabled style="background:#64748B;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">⏹ Parar</button>
+      </div>
+      <div id="{key_prefix}_status" style="font-size:12px;color:#334155;margin-bottom:8px;">Pronto. Se o iframe bloquear a câmera, use o envio por foto/galeria abaixo.</div>
+      <video id="{key_prefix}_video" autoplay playsinline muted style="width:100%;max-height:260px;border-radius:10px;background:#0F172A;display:none;"></video>
+      <canvas id="{key_prefix}_canvas" style="display:none;"></canvas>
+      <div id="{key_prefix}_preview_wrap" style="margin-top:8px;display:none;">
+        <img id="{key_prefix}_img" style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;border:1px solid #CBD5E1;" />
+        <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <a id="{key_prefix}_dl" download="selfie_cuidabem.jpg" style="background:#1E293B;color:#fff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;">⬇️ Baixar Selfie para Anexar</a>
+          <span style="font-size:12px;color:#475569;">Salve e anexe no campo de galeria ao lado se o iframe não transmitir ao Python.</span>
+        </div>
+      </div>
+    </div>
+    <script>
+    (function() {{
+      let stream = null;
+      const btnStart = document.getElementById("{key_prefix}_start");
+      const btnSnap = document.getElementById("{key_prefix}_snap");
+      const btnStop = document.getElementById("{key_prefix}_stop");
+      const video = document.getElementById("{key_prefix}_video");
+      const canvas = document.getElementById("{key_prefix}_canvas");
+      const statusEl = document.getElementById("{key_prefix}_status");
+      const wrap = document.getElementById("{key_prefix}_preview_wrap");
+      const img = document.getElementById("{key_prefix}_img");
+      const dl = document.getElementById("{key_prefix}_dl");
+
+      function setStatus(msg, isErr) {{
+        statusEl.textContent = msg;
+        statusEl.style.color = isErr ? "#B91C1C" : "#334155";
+      }}
+
+      btnStart.onclick = async function() {{
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
+          setStatus("Navegador/iframe sem suporte a getUserMedia. Use HTTPS e o campo de galeria.", true);
+          return;
+        }}
+        try {{
+          stream = await navigator.mediaDevices.getUserMedia({{
+            video: {{ facingMode: {{ ideal: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }},
+            audio: false
+          }});
+          video.srcObject = stream;
+          video.style.display = "block";
+          btnSnap.disabled = false;
+          btnStop.disabled = false;
+          setStatus("Câmera ativa. Enquadre o rosto e toque em Capturar Foto.");
+        }} catch (err) {{
+          setStatus("Falha ao acessar câmera (verifique allow='camera' no iframe e permissão Android): " + err.message, true);
+        }}
+      }};
+
+      btnSnap.onclick = function() {{
+        if (!stream) return;
+        const w = video.videoWidth || 640;
+        const h = video.videoHeight || 480;
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+        img.src = dataUrl;
+        dl.href = dataUrl;
+        wrap.style.display = "block";
+        setStatus("Selfie capturada! Baixe/anexe no campo de galeria ou use o st.camera_input.");
+      }};
+
+      btnStop.onclick = function() {{
+        if (stream) {{
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }}
+        video.style.display = "none";
+        btnSnap.disabled = true;
+        btnStop.disabled = true;
+        setStatus("Câmera encerrada.");
+      }};
+    }})();
+    </script>
+    """
+    components.html(html_code, height=360, scrolling=False)
+
 
 def enviar_email_verificacao(destinatario, nome, codigo):
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -372,7 +511,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v9.2.1")
+    st.caption("Menu de Navegação — v10.10.10")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -648,7 +787,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                             pac_equip = st.text_input("Equipamentos em uso", placeholder="Ex: Cadeira de rodas, andador, cama hospitalar")
                             plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
 
-                        pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
+                        pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key="fam_pac_foto")
 
                         necessidades = []
                         if rotina_alzheimer:
@@ -847,7 +986,7 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                 st.markdown("#### 📎 Anexos Individuais (Foto da Galeria ou PDF)")
                 st.caption("Envie cada item separadamente. Aguarde o nome do arquivo aparecer abaixo do botão antes de enviar o formulário.")
 
-                foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", key="cad_foto_rosto")
+                foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key="cad_foto_rosto")
 
                 up_c1, up_c2 = st.columns(2)
                 with up_c1:
@@ -870,53 +1009,48 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                         st.error("Para categorias de Enfermagem, informe o número do COREN.")
                     elif not aceite_bio:
                         st.error("É necessário aceitar o termo de veracidade e verificação biométrica (LGPD).")
-                    elif not foto_upload:
-                        st.error("Envie a Foto Oficial de Rosto para concluir o cadastro.")
                     else:
-                        foto_bytes = processar_imagem_upload(foto_upload)
-                        if not foto_bytes:
-                            st.error("A foto oficial não pôde ser processada. Escolha outra imagem JPG ou PNG e tente novamente.")
-                        else:
-                            rg_pack = processar_documento_upload(rg_upload)
-                            end_pack = processar_documento_upload(endereco_upload)
-                            ant_pack = processar_documento_upload(antecedentes_upload)
-                            cert_pack = processar_documento_upload(certificado_upload)
+                        foto_bytes = processar_imagem_upload(foto_upload) if foto_upload else None
+                        rg_pack = processar_documento_upload(rg_upload)
+                        end_pack = processar_documento_upload(endereco_upload)
+                        ant_pack = processar_documento_upload(antecedentes_upload)
+                        cert_pack = processar_documento_upload(certificado_upload)
 
-                            ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
-                                nome=nome,
-                                cpf=cpf,
-                                email=email_cad,
-                                senha=senha_cad,
-                                telefone=telefone,
-                                cidade=cidade,
-                                bairro=bairro,
-                                experiencia_anos=int(experiencia),
-                                especialidades=", ".join(especialidades),
-                                valor_repasse_plantao=float(valor_rep),
-                                curso_info=curso,
-                                bio=bio,
-                                foto_bytes=foto_bytes,
-                                doc_rg_bytes=rg_pack[0] if rg_pack else None,
-                                doc_rg_nome=rg_pack[1] if rg_pack else None,
-                                doc_endereco_bytes=end_pack[0] if end_pack else None,
-                                doc_endereco_nome=end_pack[1] if end_pack else None,
-                                doc_antecedentes_bytes=ant_pack[0] if ant_pack else None,
-                                doc_antecedentes_nome=ant_pack[1] if ant_pack else None,
-                                doc_certificado_bytes=cert_pack[0] if cert_pack else None,
-                                doc_certificado_nome=cert_pack[1] if cert_pack else None,
-                                aceite_biometria=1,
-                                categoria_profissional=categoria_cad,
-                                coren_numero=coren_cad.strip(),
-                            )
-                            if not ok:
-                                st.error(msg_cad)
+                        ok, msg_cad, codigo_gerado = registrar_conta_cuidador(
+                            nome=nome,
+                            cpf=cpf,
+                            email=email_cad,
+                            senha=senha_cad,
+                            telefone=telefone,
+                            cidade=cidade,
+                            bairro=bairro,
+                            experiencia_anos=int(experiencia),
+                            especialidades=", ".join(especialidades),
+                            valor_repasse_plantao=float(valor_rep),
+                            curso_info=curso,
+                            bio=bio,
+                            foto_bytes=foto_bytes,
+                            doc_rg_bytes=rg_pack[0] if rg_pack else None,
+                            doc_rg_nome=rg_pack[1] if rg_pack else None,
+                            doc_endereco_bytes=end_pack[0] if end_pack else None,
+                            doc_endereco_nome=end_pack[1] if end_pack else None,
+                            doc_antecedentes_bytes=ant_pack[0] if ant_pack else None,
+                            doc_antecedentes_nome=ant_pack[1] if ant_pack else None,
+                            doc_certificado_bytes=cert_pack[0] if cert_pack else None,
+                            doc_certificado_nome=cert_pack[1] if cert_pack else None,
+                            aceite_biometria=1,
+                            categoria_profissional=categoria_cad,
+                            coren_numero=coren_cad.strip(),
+                        )
+                        if not ok:
+                            st.error(msg_cad)
+                        else:
+                            enviado_smtp = enviar_email_verificacao(email_cad, nome, codigo_gerado)
+                            st.session_state["email_pendente_verif"] = email_cad.strip().lower()
+                            if enviado_smtp:
+                                st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
                             else:
-                                enviado_smtp = enviar_email_verificacao(email_cad, nome, codigo_gerado)
-                                st.session_state["email_pendente_verif"] = email_cad.strip().lower()
-                                if enviado_smtp:
-                                    st.success(f"{msg_cad} Enviamos o código de 6 dígitos para **{email_cad}**.")
-                                else:
-                                    st.success(f"{msg_cad} Use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
+                                st.success(f"{msg_cad} Use seu código de ativação agora na aba **✉️ Verificar E-mail**: **`{codigo_gerado}`**")
 
         with tab_verificar_email:
             with st.container(border=True):
@@ -1037,7 +1171,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
 
                 qtd_cumpridos = sum(1 for d in agenda_dias if d.get("status_dia") == "Cumprido")
                 qtd_total_ag = len(agenda_dias)
-                saldo_base = sum(float(d.get("valor_plantao") or val_por_plantao) for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                saldo_base = sum((val_por_plantao if d.get("valor_plantao") is None else _safe_float(d.get("valor_plantao"), 0.0)) for d in agenda_dias if d.get("status_dia") == "Cumprido")
                 ocs_cuid = [o for o in listar_ocorrencias_plantao(sol_ag_sel["id"]) if int(o.get("cuidador_id") or 0) == int(cuidador_logado["id"])]
                 ajuste_ocs = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_cuid)
                 saldo_liquido = max(0.0, saldo_base + ajuste_ocs)
@@ -1045,7 +1179,18 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 with st.container(border=True):
                     ma1, ma2, ma3 = st.columns(3)
                     ma1.metric("Plantões Cumpridos", f"{qtd_cumpridos} / {qtd_total_ag}")
-                    ma2.metric("Valor por Plantão", f"R$ {val_por_plantao:.2f}")
+                    _vals_ativos_cuid = sorted({
+                        round(_safe_float(_dx.get("valor_plantao"), 0.0), 2)
+                        for _dx in agenda_dias
+                        if str(_dx.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")
+                    })
+                    if len(_vals_ativos_cuid) == 1:
+                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f}"
+                    elif len(_vals_ativos_cuid) > 1:
+                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f} – R$ {_vals_ativos_cuid[-1]:.2f}"
+                    else:
+                        _lbl_val_cuid = f"R$ {val_por_plantao:.2f}"
+                    ma2.metric("Valor por Plantão", _lbl_val_cuid)
                     ma3.metric("Saldo Acumulado (Pix)", f"R$ {saldo_liquido:.2f}")
                     if qtd_total_ag > 0:
                         st.progress(min(1.0, qtd_cumpridos / qtd_total_ag))
@@ -1081,7 +1226,8 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             _t_curto = "Diurno"
                         else:
                             _t_curto = _hr_r or "Turno"
-                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} {_ic_r})")
+                        _v_res = _safe_float(_d_r.get("valor_plantao"), 0.0)
+                        _mapa_res_dia.setdefault(_dt_s, []).append(f"{_cur_n} ({_t_curto} — R$ {_v_res:.2f} {_ic_r})")
                 if _mapa_res_dia:
                     def _parse_dt_br(ds):
                         try:
@@ -1175,9 +1321,9 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     else:
                         idx_t = 0 if not hr_atual_d else 3
 
-                    with st.container(border=True):
+                    with st.expander(f"{icone} {d_item.get('data_plantao')} — {hr_atual_d} ({st_d})", expanded=False):
                         st.markdown(f"**{icone} {d_item.get('data_plantao')}** — `{hr_atual_d}`")
-                        st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {float(d_item.get('valor_plantao') or 0):.2f}")
+                        st.caption(f"Status: **{st_d}** ({d_item.get('origem_marcacao','')}) | Valor: R$ {_safe_float(d_item.get('valor_plantao'), 0.0):.2f}")
 
                         turno_dia_sel = st.radio(
                             "Turno / Escala:",
@@ -1405,22 +1551,40 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             value=end_completo_c,
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
-                        st.caption("👇 Permita o acesso à câmera no navegador, capture a selfie e depois confirme o registro.")
+                        st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
+                        st.caption("👇 Capture via câmera nativa, envie pela galeria (Android/iframe) ou abra o WebRTC incorporado:")
                         selfie_foto = st.camera_input(
                             "Tire uma selfie ao vivo no local do atendimento *",
-                            key=f"selfie_ponto_{sol_atual['id']}_{cuidador_logado['id']}_{tipo_ponto}",
+                            key=f"cam_selfie_{sol_atual['id']}_{cuidador_logado['id']}",
                         )
+                        selfie_fallback = st.file_uploader(
+                            "Envio por foto / galeria (JPG, PNG, WebP, HEIC)",
+                            type=["jpg", "jpeg", "png", "webp", "heic", "heif"],
+                            key=f"cam_fallback_{sol_atual['id']}_{cuidador_logado['id']}",
+                        )
+                        with st.expander("🌐 Câmera WebRTC (diagnóstico / iframe Android)", expanded=False):
+                            render_webrtc_camera_embed(key_prefix=f"rtc_{sol_atual['id']}_{cuidador_logado['id']}")
 
-                        if selfie_foto:
-                            st.image(selfie_foto, caption="Prévia da selfie capturada", width=220)
+                        _state_selfie_key = f"selfie_cache_{sol_atual['id']}_{cuidador_logado['id']}"
+                        fonte_selfie = selfie_foto or selfie_fallback
+                        if fonte_selfie is not None:
+                            _raw_s = _ler_bytes_upload(fonte_selfie)
+                            if _raw_s:
+                                st.session_state[_state_selfie_key] = {
+                                    "nome": getattr(fonte_selfie, "name", "selfie.jpg"),
+                                    "bytes": _raw_s,
+                                }
+                                st.caption(f"📎 Foto pronta para envio: `{getattr(fonte_selfie, 'name', 'selfie.jpg')}` ({round(len(_raw_s) / 1024, 1)} KB)")
 
-                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch"):
-                            if not selfie_foto:
-                                st.error("A câmera ainda não entregou uma foto. Verifique a permissão de câmera do navegador e capture a selfie novamente.")
+                        _cached_s = st.session_state.get(_state_selfie_key)
+                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch", key=f"btn_conf_ponto_{sol_atual['id']}_{cuidador_logado['id']}"):
+                            _raw_final = _ler_bytes_upload(fonte_selfie) if fonte_selfie is not None else (_cached_s.get("bytes") if _cached_s else b"")
+                            if not _raw_final:
+                                st.error("Capture uma selfie com **Take Photo**, use o **WebRTC** ou selecione uma foto na galeria antes de confirmar.")
                             else:
-                                selfie_bytes = processar_imagem_upload(selfie_foto, max_dim=1000)
-                                if not selfie_bytes:
-                                    st.error("A selfie foi capturada, mas não pôde ser processada. Tente tirar outra foto.")
+                                selfie_bytes_proc = processar_imagem_upload(_raw_final, max_dim=900, qualidade=80)
+                                if not selfie_bytes_proc:
+                                    st.error("Não foi possível ler a imagem enviada (arquivo vazio ou corrompido). Tente novamente.")
                                 else:
                                     try:
                                         registrar_ponto_facial(
@@ -1428,9 +1592,10 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                             cuidador_id=cuidador_logado["id"],
                                             tipo_registro=tipo_ponto,
                                             localizacao_gps=gps_info or end_completo_c,
-                                            selfie_bytes=selfie_bytes,
+                                            selfie_bytes=selfie_bytes_proc,
                                             observacao=obs_ponto or "Registro confirmado dentro do horário.",
                                         )
+                                        st.session_state.pop(_state_selfie_key, None)
                                         if "Check-out" in tipo_ponto:
                                             marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
                                             if marcou:
@@ -1439,9 +1604,8 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                                 st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
                                         else:
                                             st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
-                                    except Exception as erro:
-                                        st.error(f"Não foi possível gravar o registro facial no banco de dados: {erro}")
-
+                                    except Exception as exc_pt:
+                                        st.error(f"Erro ao salvar o ponto no banco de dados: {exc_pt}")
                 with c_p2:
                     with st.container(border=True):
                         st.markdown("#### 2. Atualizar Diário de Cuidados da Família")
@@ -1577,7 +1741,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     for mc in contratos_lista[:5]:
                         ag = listar_agenda_plantoes(mc["id"], cuidador_obj["id"])
                         cump = sum(1 for d in ag if d.get("status_dia") == "Cumprido")
-                        saldo_c = sum(float(d.get("valor_plantao") or 0.0) for d in ag if d.get("status_dia") == "Cumprido")
+                        saldo_c = sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ag if d.get("status_dia") == "Cumprido")
                         prox = next((d for d in ag if d.get("status_dia") == "Previsto"), None)
                         prox_txt = f"{prox.get('data_plantao')} ({prox.get('horario_previsto')})" if prox else "sem datas previstas pendentes"
                         diario_mc = listar_diario(mc["id"])[:5]
@@ -1606,7 +1770,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             for d in ag:
                                 if d.get("status_dia") == "Cumprido":
                                     total_cump += 1
-                                    saldo_est += float(d.get("valor_plantao") or 0.0)
+                                    saldo_est += _safe_float(d.get("valor_plantao"), 0.0)
                         pix_info = (
                             f"Chave Pix cadastrada ({cuidador_obj.get('tipo_pix','CPF')}): `{ch}`."
                             if ch else "⚠️ Você ainda não cadastrou sua Chave Pix no topo da Área do Cuidador."
@@ -2279,7 +2443,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                                         "ID": int(_r_t["id"]),
                                                         "Data": str(_r_t.get("data_plantao") or "").strip(),
                                                         "Turno / Escala": str(_r_t.get("horario_previsto") or "Diurno (07h00 – 19h00)").strip(),
-                                                        "Valor (R$)": float(_r_t.get("valor_plantao") or 0.0),
+                                                        "Valor (R$)": _safe_float(_r_t.get("valor_plantao"), 0.0),
                                                         "Status": str(_r_t.get("status_dia") or "Previsto").strip(),
                                                     })
                                                 _df_tbl = pd.DataFrame(_rows_tbl)
@@ -2509,8 +2673,8 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                             ativos_c = [d for d in ag_c if str(d.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")]
                                             cump = sum(1 for d in ativos_c if d.get("status_dia") == "Cumprido")
                                             falt = sum(1 for d in ag_c if d.get("status_dia") == "Falta")
-                                            s_prev_tbl = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c), 2)
-                                            s_base = round(sum(float(d.get("valor_plantao") or 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
+                                            s_prev_tbl = round(sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ativos_c), 2)
+                                            s_base = round(sum(_safe_float(d.get("valor_plantao"), 0.0) for d in ativos_c if d.get("status_dia") == "Cumprido"), 2)
                                             aj_c = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_sol if int(o.get("cuidador_id") or 0) == int(c_px["id"]))
                                             s_liq = max(0.0, s_base + aj_c)
                                             ch_px = (c_px.get("chave_pix") or "").strip() or "Não cadastrada"
@@ -3130,11 +3294,20 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                         else:
                             for d_e in ag_esp:
                                 ic_e = "✅" if d_e.get("status_dia") == "Cumprido" else ("❌" if d_e.get("status_dia") == "Falta" else "⏳")
-                                with st.container(border=True):
+                                _v_esp_lbl = _safe_float(d_e.get("valor_plantao"), 0.0)
+                                with st.expander(f"{ic_e} {d_e.get('data_plantao')} — {d_e.get('horario_previsto')} | R$ {_v_esp_lbl:.2f} ({d_e.get('status_dia')})", expanded=False):
                                     ae1, ae2, ae3, ae4 = st.columns([2, 1, 1, 1])
                                     with ae1:
-                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}`")
+                                        _v_esp = _safe_float(d_e.get("valor_plantao"), 0.0)
+                                        st.markdown(f"**{ic_e} {d_e.get('data_plantao')}** — `{d_e.get('horario_previsto')}` | **R$ {_v_esp:.2f}**")
                                         st.caption(f"Status: **{d_e.get('status_dia')}** ({d_e.get('origem_marcacao','')})")
+                                        _ec1, _ec2 = st.columns([2, 1])
+                                        with _ec1:
+                                            _nv_esp = st.number_input("Valor (R$)", min_value=0.0, value=float(_v_esp), step=10.0, key=f"esp_val_{d_e['id']}", label_visibility="collapsed")
+                                        with _ec2:
+                                            if st.button("💾", key=f"esp_svv_{d_e['id']}", help="Salvar valor (Admin Espelho)", width="stretch"):
+                                                atualizar_valor_dia_agenda(d_e["id"], _safe_float(_nv_esp, 0.0), origem="Admin Espelho")
+                                                st.rerun()
                                     with ae2:
                                         if st.button("✅ Cumprido", key=f"esp_ok_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Cumprido", origem="Manual (Admin Espelho)")
@@ -3146,6 +3319,9 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                     with ae4:
                                         if st.button("❌ Falta", key=f"esp_fl_{d_e['id']}", width="stretch"):
                                             atualizar_status_dia_agenda(d_e["id"], "Falta", origem="Manual (Admin Espelho)")
+                                            st.rerun()
+                                        if st.button("🗑️ Excluir", key=f"esp_del_{d_e['id']}", width="stretch"):
+                                            excluir_dia_agenda(int(d_e["id"]))
                                             st.rerun()
 
                     # Bloco 3: Envio / Substituição rápida de documentos pelo Admin
