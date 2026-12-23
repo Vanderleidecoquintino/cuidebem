@@ -7,7 +7,6 @@ from email.message import EmailMessage
 from PIL import Image, ImageOps
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 from datetime import date, datetime, timedelta
 import math
 
@@ -72,6 +71,7 @@ from database import (
     registrar_ponto_manual_admin,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
+from storage_supabase import supabase_storage_configurado, upload_bytes_supabase
 
 st.set_page_config(
     page_title="CuidaBem | Gestão Profissional de Cuidadores",
@@ -93,6 +93,13 @@ def _to_bytes(data):
         return bytes(data)
     return data
 
+
+def _resolver_imagem_exibicao(url_val, bytes_val):
+    url_clean = (url_val or "").strip()
+    if url_clean.startswith(("http://", "https://")):
+        return url_clean
+    return _to_bytes(bytes_val)
+
 def _formatar_endereco(sol):
     partes = []
     if sol.get("endereco_atendimento"):
@@ -106,196 +113,36 @@ def _formatar_endereco(sol):
         partes.append(f"CEP {sol['cep_atendimento']}")
     return ", ".join(partes) if partes else f"{sol.get('bairro_atendimento', '')} - {sol.get('cidade_atendimento', '')}"
 
-def _ler_bytes_upload(uploaded_file):
-    """Lê bytes de UploadedFile / camera_input de forma idempotente, segura contra reruns e ponteiro zerado."""
-    if uploaded_file is None:
-        return b""
-    try:
-        uploaded_file.seek(0)
-    except Exception:
-        pass
-    try:
-        data = uploaded_file.getvalue()
-        if data:
-            return bytes(data)
-    except Exception:
-        pass
-    try:
-        return bytes(uploaded_file.read() or b"")
-    except Exception:
-        return b""
-
-
-def _tentar_abrir_pillow(raw_bytes):
-    """Tenta abrir imagem com Pillow (incluindo HEIC/HEIF se pillow-heif estiver instalado)."""
-    try:
-        return Image.open(io.BytesIO(raw_bytes))
-    except Exception:
-        pass
-    try:
-        import pillow_heif  # type: ignore
-        pillow_heif.register_heif_opener()
-        return Image.open(io.BytesIO(raw_bytes))
-    except Exception:
+def processar_imagem_upload(uploaded_file, max_dim=700):
+    """Converte qualquer imagem da galeria (JPG, PNG, WebP, etc.) para JPEG leve e orientado."""
+    if not uploaded_file:
         return None
-
-
-def processar_imagem_upload(uploaded_file, max_dim=1024, qualidade=80, max_bytes_alvo=900 * 1024):
-    """Converte imagens (JPG, PNG, WebP, BMP, TIFF, HEIC/HEIF) para JPEG orientado e comprimido."""
-    if uploaded_file is None:
-        return None
-    raw_bytes = uploaded_file if isinstance(uploaded_file, (bytes, bytearray, memoryview)) else _ler_bytes_upload(uploaded_file)
-    if isinstance(raw_bytes, memoryview):
-        raw_bytes = bytes(raw_bytes)
-    if not raw_bytes:
-        return None
-
-    img = _tentar_abrir_pillow(raw_bytes)
-    if img is None:
-        return raw_bytes
-
     try:
+        raw_bytes = uploaded_file.getvalue()
+        img = Image.open(io.BytesIO(raw_bytes))
         img = ImageOps.exif_transpose(img)
-        if img.mode not in ("RGB", "L"):
-            if "A" in img.getbands():
-                fundo = Image.new("RGB", img.size, (255, 255, 255))
-                img_rgba = img.convert("RGBA")
-                fundo.paste(img_rgba, mask=img_rgba.split()[-1])
-                img = fundo
-            else:
-                img = img.convert("RGB")
-        img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-
-        q = int(qualidade)
-        out = b""
-        while q >= 45:
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=q, optimize=True)
-            out = buf.getvalue()
-            if len(out) <= max_bytes_alvo:
-                break
-            q -= 10
-        return out if out else raw_bytes
+        if img.mode in ("RGBA", "P", "LA"):
+            img = img.convert("RGB")
+        img.thumbnail((max_dim, max_dim))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        return buf.getvalue()
     except Exception:
-        return raw_bytes
-
+        return None
 
 def processar_documento_upload(uploaded_file):
-    """Processa PDF ou imagem da galeria mantendo compatibilidade com SQLite/PostgreSQL."""
-    if uploaded_file is None:
+    """Aceita PDF ou foto da galeria; se for imagem, comprime para JPEG leve; se for PDF, mantém original."""
+    if not uploaded_file:
         return None
-    nome_orig = getattr(uploaded_file, "name", None) or "documento"
-    raw_bytes = _ler_bytes_upload(uploaded_file)
-    if not raw_bytes:
-        return None
-    mime_orig = (getattr(uploaded_file, "type", "") or "").lower()
-    if nome_orig.lower().endswith(".pdf") or "pdf" in mime_orig:
+    nome_orig = uploaded_file.name or "documento"
+    raw_bytes = uploaded_file.getvalue()
+    if nome_orig.lower().endswith(".pdf"):
         return (raw_bytes, nome_orig)
-    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1280, qualidade=82, max_bytes_alvo=1500 * 1024)
+    img_otimizada = processar_imagem_upload(uploaded_file, max_dim=1200)
     if img_otimizada:
         base_nome = os.path.splitext(nome_orig)[0]
         return (img_otimizada, f"{base_nome}.jpg")
     return (raw_bytes, nome_orig)
-
-
-def _diag_upload(label, up):
-    """Exibe diagnóstico compacto do arquivo recebido pelo navegador."""
-    if up is None:
-        return
-    raw = _ler_bytes_upload(up)
-    mime = getattr(up, "type", "") or "desconhecido"
-    nome = getattr(up, "name", "arquivo")
-    st.caption(f"📎 {label}: `{nome}` | tipo: `{mime}` | {len(raw)} bytes")
-
-
-def render_webrtc_camera_embed(key_prefix="webrtc_cam"):
-    """Componente HTML/JS WebRTC para captura de selfie em Android/iframe com fallback de galeria."""
-    html_code = f"""
-    <div style="font-family: 'Plus Jakarta Sans', sans-serif; border: 1px solid #CBD5E1; border-radius: 12px; padding: 12px; background: #F8FAFC;">
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-        <button type="button" id="{key_prefix}_start" style="background:#1B4965;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">📷 Abrir Câmera (WebRTC)</button>
-        <button type="button" id="{key_prefix}_snap" disabled style="background:#0F766E;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">📸 Capturar Foto</button>
-        <button type="button" id="{key_prefix}_stop" disabled style="background:#64748B;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;">⏹ Parar</button>
-      </div>
-      <div id="{key_prefix}_status" style="font-size:12px;color:#334155;margin-bottom:8px;">Pronto. Se o iframe bloquear a câmera, use o envio por foto/galeria abaixo.</div>
-      <video id="{key_prefix}_video" autoplay playsinline muted style="width:100%;max-height:260px;border-radius:10px;background:#0F172A;display:none;"></video>
-      <canvas id="{key_prefix}_canvas" style="display:none;"></canvas>
-      <div id="{key_prefix}_preview_wrap" style="margin-top:8px;display:none;">
-        <img id="{key_prefix}_img" style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;border:1px solid #CBD5E1;" />
-        <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <a id="{key_prefix}_dl" download="selfie_cuidabem.jpg" style="background:#1E293B;color:#fff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;">⬇️ Baixar Selfie para Anexar</a>
-          <span style="font-size:12px;color:#475569;">Salve e anexe no campo de galeria ao lado se o iframe não transmitir ao Python.</span>
-        </div>
-      </div>
-    </div>
-    <script>
-    (function() {{
-      let stream = null;
-      const btnStart = document.getElementById("{key_prefix}_start");
-      const btnSnap = document.getElementById("{key_prefix}_snap");
-      const btnStop = document.getElementById("{key_prefix}_stop");
-      const video = document.getElementById("{key_prefix}_video");
-      const canvas = document.getElementById("{key_prefix}_canvas");
-      const statusEl = document.getElementById("{key_prefix}_status");
-      const wrap = document.getElementById("{key_prefix}_preview_wrap");
-      const img = document.getElementById("{key_prefix}_img");
-      const dl = document.getElementById("{key_prefix}_dl");
-
-      function setStatus(msg, isErr) {{
-        statusEl.textContent = msg;
-        statusEl.style.color = isErr ? "#B91C1C" : "#334155";
-      }}
-
-      btnStart.onclick = async function() {{
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
-          setStatus("Navegador/iframe sem suporte a getUserMedia. Use HTTPS e o campo de galeria.", true);
-          return;
-        }}
-        try {{
-          stream = await navigator.mediaDevices.getUserMedia({{
-            video: {{ facingMode: {{ ideal: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }},
-            audio: false
-          }});
-          video.srcObject = stream;
-          video.style.display = "block";
-          btnSnap.disabled = false;
-          btnStop.disabled = false;
-          setStatus("Câmera ativa. Enquadre o rosto e toque em Capturar Foto.");
-        }} catch (err) {{
-          setStatus("Falha ao acessar câmera (verifique allow='camera' no iframe e permissão Android): " + err.message, true);
-        }}
-      }};
-
-      btnSnap.onclick = function() {{
-        if (!stream) return;
-        const w = video.videoWidth || 640;
-        const h = video.videoHeight || 480;
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(video, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-        img.src = dataUrl;
-        dl.href = dataUrl;
-        wrap.style.display = "block";
-        setStatus("Selfie capturada! Baixe/anexe no campo de galeria ou use o st.camera_input.");
-      }};
-
-      btnStop.onclick = function() {{
-        if (stream) {{
-          stream.getTracks().forEach(t => t.stop());
-          stream = null;
-        }}
-        video.style.display = "none";
-        btnSnap.disabled = true;
-        btnStop.disabled = true;
-        setStatus("Câmera encerrada.");
-      }};
-    }})();
-    </script>
-    """
-    components.html(html_code, height=360, scrolling=False)
-
 
 def enviar_email_verificacao(destinatario, nome, codigo):
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -511,7 +358,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.10.10")
+    st.caption("Menu de Navegação — v10.10.11")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -521,6 +368,8 @@ with st.sidebar:
     )
     st.divider()
     st.caption(f"📞 Atendimento: {cfg['whatsapp_suporte']}")
+    _st_ok, _, _, _st_bucket = supabase_storage_configurado()
+    st.caption(f"☁️ Storage: {_st_bucket} (ativo)" if _st_ok else "☁️ Storage: fallback banco (BLOB/BYTEA)")
 
 # ==============================================================================
 # ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS
@@ -787,7 +636,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                             pac_equip = st.text_input("Equipamentos em uso", placeholder="Ex: Cadeira de rodas, andador, cama hospitalar")
                             plano_ref = st.text_input("Plano de saúde / Hospital de referência", placeholder="Ex: Convênio X / Hospital Municipal")
 
-                        pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key="fam_pac_foto")
+                        pac_foto_up = st.file_uploader("Foto do(a) Paciente (opcional — ajuda na segurança da passagem de plantão)", key="fam_pac_foto")
 
                         necessidades = []
                         if rotina_alzheimer:
@@ -986,7 +835,7 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                 st.markdown("#### 📎 Anexos Individuais (Foto da Galeria ou PDF)")
                 st.caption("Envie cada item separadamente. Aguarde o nome do arquivo aparecer abaixo do botão antes de enviar o formulário.")
 
-                foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key="cad_foto_rosto")
+                foto_upload = st.file_uploader("1. Foto Oficial de Rosto (para perfil e check-in facial) *", key="cad_foto_rosto")
 
                 up_c1, up_c2 = st.columns(2)
                 with up_c1:
@@ -1552,60 +1401,29 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                         )
                         obs_ponto = st.text_input("Observação de passagem de plantão:", placeholder="Ex: Plantão assumido no horário, paciente estável.")
                         st.caption("👇 Toque primeiro em **Take Photo** para capturar a foto e depois em **Confirmar Presença**:")
-                        st.caption("👇 Capture via câmera nativa, envie pela galeria (Android/iframe) ou abra o WebRTC incorporado:")
-                        selfie_foto = st.camera_input(
-                            "Tire uma selfie ao vivo no local do atendimento *",
-                            key=f"cam_selfie_{sol_atual['id']}_{cuidador_logado['id']}",
-                        )
-                        selfie_fallback = st.file_uploader(
-                            "Envio por foto / galeria (JPG, PNG, WebP, HEIC)",
-                            type=["jpg", "jpeg", "png", "webp", "heic", "heif"],
-                            key=f"cam_fallback_{sol_atual['id']}_{cuidador_logado['id']}",
-                        )
-                        with st.expander("🌐 Câmera WebRTC (diagnóstico / iframe Android)", expanded=False):
-                            render_webrtc_camera_embed(key_prefix=f"rtc_{sol_atual['id']}_{cuidador_logado['id']}")
+                        selfie_foto = st.camera_input("Tire uma selfie ao vivo no local do atendimento *")
 
-                        _state_selfie_key = f"selfie_cache_{sol_atual['id']}_{cuidador_logado['id']}"
-                        fonte_selfie = selfie_foto or selfie_fallback
-                        if fonte_selfie is not None:
-                            _raw_s = _ler_bytes_upload(fonte_selfie)
-                            if _raw_s:
-                                st.session_state[_state_selfie_key] = {
-                                    "nome": getattr(fonte_selfie, "name", "selfie.jpg"),
-                                    "bytes": _raw_s,
-                                }
-                                st.caption(f"📎 Foto pronta para envio: `{getattr(fonte_selfie, 'name', 'selfie.jpg')}` ({round(len(_raw_s) / 1024, 1)} KB)")
-
-                        _cached_s = st.session_state.get(_state_selfie_key)
-                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch", key=f"btn_conf_ponto_{sol_atual['id']}_{cuidador_logado['id']}"):
-                            _raw_final = _ler_bytes_upload(fonte_selfie) if fonte_selfie is not None else (_cached_s.get("bytes") if _cached_s else b"")
-                            if not _raw_final:
-                                st.error("Capture uma selfie com **Take Photo**, use o **WebRTC** ou selecione uma foto na galeria antes de confirmar.")
+                        if st.button("🔐 Confirmar Presença com Biometria Facial", type="primary", width="stretch"):
+                            if not selfie_foto:
+                                st.error("Toque primeiro no botão branco 'Take Photo' abaixo da câmera para capturar sua selfie antes de confirmar.")
                             else:
-                                selfie_bytes_proc = processar_imagem_upload(_raw_final, max_dim=900, qualidade=80)
-                                if not selfie_bytes_proc:
-                                    st.error("Não foi possível ler a imagem enviada (arquivo vazio ou corrompido). Tente novamente.")
+                                registrar_ponto_facial(
+                                    solicitacao_id=sol_atual["id"],
+                                    cuidador_id=cuidador_logado["id"],
+                                    tipo_registro=tipo_ponto,
+                                    localizacao_gps=gps_info or end_completo_c,
+                                    selfie_bytes=selfie_foto.getvalue(),
+                                    observacao=obs_ponto or "Registro confirmado dentro do horário.",
+                                )
+                                if "Check-out" in tipo_ponto:
+                                    marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
+                                    if marcou:
+                                        st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
+                                    else:
+                                        st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
                                 else:
-                                    try:
-                                        registrar_ponto_facial(
-                                            solicitacao_id=sol_atual["id"],
-                                            cuidador_id=cuidador_logado["id"],
-                                            tipo_registro=tipo_ponto,
-                                            localizacao_gps=gps_info or end_completo_c,
-                                            selfie_bytes=selfie_bytes_proc,
-                                            observacao=obs_ponto or "Registro confirmado dentro do horário.",
-                                        )
-                                        st.session_state.pop(_state_selfie_key, None)
-                                        if "Check-out" in tipo_ponto:
-                                            marcou = marcar_checkout_na_agenda(sol_atual["id"], cuidador_logado["id"])
-                                            if marcou:
-                                                st.success(f"{tipo_ponto} registrado e **dia riscado automaticamente na sua Agenda**! Saldo Pix atualizado.")
-                                            else:
-                                                st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
-                                        else:
-                                            st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
-                                    except Exception as exc_pt:
-                                        st.error(f"Erro ao salvar o ponto no banco de dados: {exc_pt}")
+                                    st.success(f"{tipo_ponto} registrado com sucesso em nome de **{cuidador_logado['nome']}**!")
+
                 with c_p2:
                     with st.container(border=True):
                         st.markdown("#### 2. Atualizar Diário de Cuidados da Família")
