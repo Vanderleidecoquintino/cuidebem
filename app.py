@@ -71,7 +71,6 @@ from database import (
     registrar_ponto_manual_admin,
 )
 from pdf_generator import gerar_contrato_agencia_pdf
-from storage_supabase import supabase_storage_configurado, upload_bytes_supabase
 
 st.set_page_config(
     page_title="CuidaBem | Gestão Profissional de Cuidadores",
@@ -92,13 +91,6 @@ def _to_bytes(data):
     if isinstance(data, bytearray):
         return bytes(data)
     return data
-
-
-def _resolver_imagem_exibicao(url_val, bytes_val):
-    url_clean = (url_val or "").strip()
-    if url_clean.startswith(("http://", "https://")):
-        return url_clean
-    return _to_bytes(bytes_val)
 
 def _formatar_endereco(sol):
     partes = []
@@ -358,7 +350,7 @@ OPCOES_MENU = [
 
 with st.sidebar:
     st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.10.11")
+    st.caption("Menu de Navegação — v10.10.12")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -368,8 +360,6 @@ with st.sidebar:
     )
     st.divider()
     st.caption(f"📞 Atendimento: {cfg['whatsapp_suporte']}")
-    _st_ok, _, _, _st_bucket = supabase_storage_configurado()
-    st.caption(f"☁️ Storage: {_st_bucket} (ativo)" if _st_ok else "☁️ Storage: fallback banco (BLOB/BYTEA)")
 
 # ==============================================================================
 # ABA 1: CAPA INSTITUCIONAL & VITRINE DE PROFISSIONAIS
@@ -1019,30 +1009,30 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     agenda_dias = listar_agenda_plantoes(sol_ag_sel["id"], cuidador_logado["id"])
 
                 qtd_cumpridos = sum(1 for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                qtd_pagos = sum(1 for d in agenda_dias if d.get("status_dia") == "Pago")
+                qtd_feitos = qtd_cumpridos + qtd_pagos
                 qtd_total_ag = len(agenda_dias)
-                saldo_base = sum((val_por_plantao if d.get("valor_plantao") is None else _safe_float(d.get("valor_plantao"), 0.0)) for d in agenda_dias if d.get("status_dia") == "Cumprido")
+                saldo_a_receber_base = sum(
+                    (val_por_plantao if d.get("valor_plantao") is None else _safe_float(d.get("valor_plantao"), 0.0))
+                    for d in agenda_dias if d.get("status_dia") == "Cumprido"
+                )
+                saldo_pago_base = sum(
+                    (val_por_plantao if d.get("valor_plantao") is None else _safe_float(d.get("valor_plantao"), 0.0))
+                    for d in agenda_dias if d.get("status_dia") == "Pago"
+                )
                 ocs_cuid = [o for o in listar_ocorrencias_plantao(sol_ag_sel["id"]) if int(o.get("cuidador_id") or 0) == int(cuidador_logado["id"])]
                 ajuste_ocs = sum(float(o.get("ajuste_valor") or 0.0) for o in ocs_cuid)
-                saldo_liquido = max(0.0, saldo_base + ajuste_ocs)
+                saldo_a_receber = max(0.0, saldo_a_receber_base + ajuste_ocs)
+                saldo_total_feitos = max(0.0, saldo_a_receber_base + saldo_pago_base + ajuste_ocs)
 
                 with st.container(border=True):
-                    ma1, ma2, ma3 = st.columns(3)
-                    ma1.metric("Plantões Cumpridos", f"{qtd_cumpridos} / {qtd_total_ag}")
-                    _vals_ativos_cuid = sorted({
-                        round(_safe_float(_dx.get("valor_plantao"), 0.0), 2)
-                        for _dx in agenda_dias
-                        if str(_dx.get("status_dia") or "Previsto") in ("Previsto", "Cumprido")
-                    })
-                    if len(_vals_ativos_cuid) == 1:
-                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f}"
-                    elif len(_vals_ativos_cuid) > 1:
-                        _lbl_val_cuid = f"R$ {_vals_ativos_cuid[0]:.2f} – R$ {_vals_ativos_cuid[-1]:.2f}"
-                    else:
-                        _lbl_val_cuid = f"R$ {val_por_plantao:.2f}"
-                    ma2.metric("Valor por Plantão", _lbl_val_cuid)
-                    ma3.metric("Saldo Acumulado (Pix)", f"R$ {saldo_liquido:.2f}")
+                    ma1, ma2, ma3, ma4 = st.columns(4)
+                    ma1.metric("Plantões Feitos", f"{qtd_feitos} / {qtd_total_ag}", help=f"{qtd_cumpridos} cumpridos · {qtd_pagos} pagos")
+                    ma2.metric("A Receber (Cumpridos)", f"R$ {saldo_a_receber:.2f}")
+                    ma3.metric("Já Recebido (Pago)", f"R$ {saldo_pago_base:.2f}")
+                    ma4.metric("Total Feitos (R$)", f"R$ {saldo_total_feitos:.2f}")
                     if qtd_total_ag > 0:
-                        st.progress(min(1.0, qtd_cumpridos / qtd_total_ag))
+                        st.progress(min(1.0, qtd_feitos / qtd_total_ag))
                     if ajuste_ocs != 0:
                         st.caption(f"Inclui ajuste de ocorrências (bônus/descontos): R$ {ajuste_ocs:+.2f}")
                     chave_pix_c = (cuidador_logado.get("chave_pix") or "").strip()
@@ -1159,7 +1149,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 ]
                 for d_item in agenda_dias:
                     st_d = d_item.get("status_dia") or "Previsto"
-                    icone = "✅" if st_d == "Cumprido" else ("❌" if st_d == "Falta" else "⏳")
+                    icone = "💰" if st_d == "Pago" else ("✅" if st_d == "Cumprido" else ("❌" if st_d == "Falta" else "⏳"))
                     hr_atual_d = str(d_item.get("horario_previsto") or "").strip()
                     if "24h" in hr_atual_d.lower() or "24x24" in hr_atual_d.lower():
                         idx_t = 2
@@ -1211,10 +1201,10 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                                 st.success("Turno atualizado!")
                                 st.rerun()
 
-                        dc2, dc3 = st.columns(2)
-                        with dc2:
+                        dc1, dc2, dc3 = st.columns(3)
+                        with dc1:
                             if st_d != "Cumprido":
-                                if st.button("✅ Marcar Cumprido", key=f"ag_ok_{d_item['id']}", width="stretch", disabled=bool(conflito_card)):
+                                if st.button("✅ Cumprido", key=f"ag_ok_{d_item['id']}", width="stretch", disabled=bool(conflito_card)):
                                     if hr_final_dia and hr_final_dia != hr_atual_d:
                                         atualizar_horario_dia_agenda(d_item["id"], hr_final_dia, origem="Alterado (Cuidador)")
                                     atualizar_status_dia_agenda(d_item["id"], "Cumprido", origem="Manual (Cuidador)")
@@ -1222,6 +1212,15 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                             else:
                                 if st.button("↩️ Desfazer", key=f"ag_undo_{d_item['id']}", width="stretch"):
                                     atualizar_status_dia_agenda(d_item["id"], "Previsto", origem="Desfeito")
+                                    st.rerun()
+                        with dc2:
+                            if st_d != "Pago":
+                                if st.button("💰 Pago", key=f"ag_pago_{d_item['id']}", width="stretch"):
+                                    atualizar_status_dia_agenda(d_item["id"], "Pago", origem="Pago (Cuidador)")
+                                    st.rerun()
+                            else:
+                                if st.button("↩️ Cumprido", key=f"ag_unpago_{d_item['id']}", width="stretch"):
+                                    atualizar_status_dia_agenda(d_item["id"], "Cumprido", origem="Desfeito Pago")
                                     st.rerun()
                         with dc3:
                             if st_d != "Falta":
@@ -1279,7 +1278,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 for mc in meus_contratos:
                     ag_mc = listar_agenda_plantoes(mc["id"], cuidador_logado["id"])
                     agenda_por_contrato[mc["id"]] = ag_mc
-                    cump_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Cumprido")
+                    cump_mc = sum(1 for d in ag_mc if d.get("status_dia") in ("Cumprido", "Pago"))
                     tot_mc = len(ag_mc)
                     prox_d = next((d for d in ag_mc if d.get("status_dia") == "Previsto"), ag_mc[0] if ag_mc else None)
                     if prox_d:
@@ -1318,7 +1317,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 if "Agenda" in modo_agenda:
                     for mc in meus_contratos:
                         ag_mc = agenda_por_contrato.get(mc["id"], [])
-                        cump_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Cumprido")
+                        cump_mc = sum(1 for d in ag_mc if d.get("status_dia") in ("Cumprido", "Pago"))
                         falt_mc = sum(1 for d in ag_mc if d.get("status_dia") == "Falta")
                         prox_d = next((d for d in ag_mc if d.get("status_dia") == "Previsto"), ag_mc[0] if ag_mc else None)
                         if prox_d:

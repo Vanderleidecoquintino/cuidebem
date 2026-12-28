@@ -91,7 +91,6 @@ def _garantir_colunas_pg(cur):
         ("multa_alteracao_valor", "REAL DEFAULT 0.0"),
         ("multa_reverter_cuidadores", "INTEGER DEFAULT 1"),
         ("multa_motivo", "TEXT DEFAULT ''"),
-        ("paciente_foto_url", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_solicitacoes:
         cur.execute(f"ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -139,7 +138,6 @@ def _garantir_colunas_sqlite(cur):
         ("multa_alteracao_valor", "REAL DEFAULT 0.0"),
         ("multa_reverter_cuidadores", "INTEGER DEFAULT 1"),
         ("multa_motivo", "TEXT DEFAULT ''"),
-        ("paciente_foto_url", "TEXT DEFAULT ''"),
     ]
     for col, tipo in novas_s:
         if col not in cols_s:
@@ -845,25 +843,16 @@ def atualizar_alocacao_solicitacao(solicitacao_id, ids_lista, novo_status):
     conn.close()
 
 
-def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao, selfie_url=""):
+def registrar_ponto_facial(solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao):
     p = _ph()
     agora = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
     conn = _get_conn()
     cur = conn.cursor()
-    try:
-        if USE_PG:
-            cur.execute("ALTER TABLE registros_ponto ADD COLUMN IF NOT EXISTS selfie_url TEXT DEFAULT ''")
-        else:
-            cols_r = [r[1] for r in cur.execute("PRAGMA table_info(registros_ponto)").fetchall()]
-            if "selfie_url" not in cols_r:
-                cur.execute("ALTER TABLE registros_ponto ADD COLUMN selfie_url TEXT DEFAULT ''")
-    except Exception:
-        pass
     cur.execute(f"""
         INSERT INTO registros_ponto (
-            solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao, data_hora, selfie_url
-        ) VALUES ({', '.join([p]*8)})
-    """, (solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, _blob(selfie_bytes), observacao, agora, str(selfie_url or "")))
+            solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, selfie_bytes, observacao, data_hora
+        ) VALUES ({', '.join([p]*7)})
+    """, (solicitacao_id, cuidador_id, tipo_registro, localizacao_gps, _blob(selfie_bytes), observacao, agora))
     conn.commit()
     conn.close()
 
@@ -1313,9 +1302,19 @@ def atualizar_status_dia_agenda(agenda_id, novo_status, origem="Manual"):
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     conn = _get_conn()
     cur = conn.cursor()
+    try:
+        if USE_PG:
+            cur.execute("ALTER TABLE agenda_plantoes ADD COLUMN IF NOT EXISTS pago_em TEXT DEFAULT ''")
+        else:
+            cols_a = [r[1] for r in cur.execute("PRAGMA table_info(agenda_plantoes)").fetchall()]
+            if "pago_em" not in cols_a:
+                cur.execute("ALTER TABLE agenda_plantoes ADD COLUMN pago_em TEXT DEFAULT ''")
+    except Exception:
+        pass
+    pago_ts = agora if str(novo_status) == "Pago" else ""
     cur.execute(
-        f"UPDATE agenda_plantoes SET status_dia = {p}, origem_marcacao = {p}, atualizado_em = {p} WHERE id = {p}",
-        (novo_status, origem, agora, agenda_id),
+        f"UPDATE agenda_plantoes SET status_dia = {p}, origem_marcacao = {p}, atualizado_em = {p}, pago_em = {p} WHERE id = {p}",
+        (novo_status, origem, agora, pago_ts, agenda_id),
     )
     conn.commit()
     conn.close()
