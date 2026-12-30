@@ -303,16 +303,16 @@ def init_db():
         _garantir_colunas_sqlite(cur)
 
     defaults = {
-        "nome_marca": "CuidaBem",
+        "nome_marca": "Zelai Care",
         "aviso_topo": "Cuidadores Verificados & Enfermagem Domiciliar",
-        "slogan": "Cuidado humanizado e seguro para quem você mais ama",
-        "subtitulo": "Selecionamos, escalamos e acompanhamos profissionais de confiança com check-in facial, GPS e diário de plantão em tempo real.",
+        "slogan": "Conecte-se direto com quem cuida",
+        "subtitulo": "A família encontra o cuidador pelo horário e pela escala que precisa, e a Zelai Care faz toda a mediação: cadastro verificado, check-in facial, GPS e diário de plantão.",
         "whatsapp_suporte": "(11) 99999-9999",
         "valor_base_plantao_12h": "170",
         "taxa_administracao": "25",
-        "quem_somos": "A CuidaBem nasceu com o propósito de oferecer cuidado domiciliar humanizado, seguro e transparente. Nossa seleção e acompanhamento operacional são conduzidos por profissionais com vivência prática na área do cuidado e enfermagem, garantindo triagem documental rigorosa, check-in facial com GPS e suporte próximo às famílias.",
-        "chave_pix": "contato@cuidabem.com.br",
-        "titular_pix": "CuidaBem Gestão de Cuidadores",
+        "quem_somos": "A Zelai Care nasceu de mais de 15 anos de cuidado comprovado de famílias, para conectar a família direto com quem cuida, com mediação segura e transparente. Nossa seleção e acompanhamento operacional são conduzidos por profissionais com vivência prática na área do cuidado e enfermagem, garantindo triagem documental rigorosa, check-in facial com GPS e suporte próximo às famílias.",
+        "chave_pix": "contato@zelaicare.com.br",
+        "titular_pix": "Zelai Care",
     }
     p = _ph()
     for k, v in defaults.items():
@@ -327,34 +327,22 @@ def init_db():
                 (k, v),
             )
 
-    cur.execute("SELECT COUNT(*) FROM cuidadores")
-    total = cur.fetchone()[0]
-    if total == 0:
-        agora = datetime.now().strftime("%d/%m/%Y %H:%M")
-        seeds = [
-            (
-                "Mariana Silva", "123.456.789-00", "mariana@cuidabem.com", _hash_senha("123456"),
-                "(11) 98888-1111", "Diadema", "Centro", 5, "Idosos, Alzheimer / Demência",
-                170.0, "Curso de Cuidador de Idosos (160h)",
-                "Especialista em rotina de pacientes com demência e acompanhamento diário.",
-                "Cuidador (CBO 5162-10)", "", 1, 1, "aprovado", 4.9, 1, agora,
-            ),
-            (
-                "Carlos Eduardo Santos", "987.654.321-11", "carlos@cuidabem.com", _hash_senha("123456"),
-                "(11) 98888-2222", "Diadema", "Serraria", 4, "Mobilidade Reduzida, Acompanhamento Hospitalar",
-                170.0, "Formação de Cuidador (120h) + Mobilidade Segura",
-                "Experiência com transferências seguras e acompanhamento hospitalar.",
-                "Cuidador (CBO 5162-10)", "", 1, 1, "aprovado", 4.8, 0, agora,
-            ),
-        ]
-        for s in seeds:
-            cur.execute(f"""
-                INSERT INTO cuidadores (
-                    nome, cpf, email, senha_hash, telefone, cidade, bairro, experiencia_anos,
-                    especialidades, valor_repasse_plantao, curso_info, bio, categoria_profissional,
-                    coren_numero, aceite_biometria, email_verificado, status, nota, destaque, criado_em
-                ) VALUES ({', '.join([p]*20)})
-            """, s)
+    # Migração de marca: CuidaBem -> Zelai Care nas configs já existentes
+    cur.execute(
+        "UPDATE configs SET valor = REPLACE(valor, 'CuidaBem', 'Zelai Care') "
+        "WHERE valor LIKE '%CuidaBem%'"
+    )
+    cur.execute(
+        "UPDATE configs SET valor = 'Conecte-se direto com quem cuida' "
+        "WHERE chave = 'slogan' AND valor = 'Cuidado humanizado e seguro para quem você mais ama'"
+    )
+
+    # Limpeza de segurança: remove cuidadores de demonstração de versões antigas
+    cur.execute(
+        "DELETE FROM cuidadores WHERE LOWER(email) IN "
+        "('mariana@cuidabem.com', 'carlos@cuidabem.com', "
+        "'mariana@zelaicare.com.br', 'carlos@zelaicare.com.br')"
+    )
 
     conn.commit()
     conn.close()
@@ -397,23 +385,23 @@ TODAS_PERMISSOES_ADMIN = "alocacao,biometria,cuidadores,espelho,relatorios,finan
 def autenticar_admin(email, senha):
     email_norm = (email or "").strip().lower()
     senha_txt = str(senha or "")
-    senha_mestra = os.environ.get("ADMIN_PASSWORD", "admin123")
+    senha_mestra = os.environ.get("ADMIN_PASSWORD", "")
 
-    if not email_norm and senha_txt == senha_mestra:
+    if senha_mestra and not email_norm and senha_txt == senha_mestra:
         return {
             "id": 0,
             "nome": "Admin Global",
-            "email": "admin@cuidabem.com",
+            "email": "admin@zelaicare.com.br",
             "nivel": "global",
             "permissoes": TODAS_PERMISSOES_ADMIN,
             "ativo": 1,
         }, "OK"
 
-    if email_norm in ("admin", "admin@cuidabem.com") and senha_txt == senha_mestra:
+    if senha_mestra and email_norm in ("admin", "admin@zelaicare.com.br") and senha_txt == senha_mestra:
         return {
             "id": 0,
             "nome": "Admin Global",
-            "email": "admin@cuidabem.com",
+            "email": "admin@zelaicare.com.br",
             "nivel": "global",
             "permissoes": TODAS_PERMISSOES_ADMIN,
             "ativo": 1,

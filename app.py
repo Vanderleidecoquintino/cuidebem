@@ -73,8 +73,8 @@ from database import (
 from pdf_generator import gerar_contrato_agencia_pdf
 
 st.set_page_config(
-    page_title="CuidaBem | Gestão Profissional de Cuidadores",
-    page_icon="🩺",
+    page_title="Zelai Care | Conecte-se direto com quem cuida",
+    page_icon="assets/icone.png" if os.path.exists("assets/icone.png") else "💚",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -147,18 +147,18 @@ def enviar_email_verificacao(destinatario, nome, codigo):
 
     try:
         msg = EmailMessage()
-        msg["Subject"] = f"CuidaBem - Código de Verificação: {codigo}"
+        msg["Subject"] = f"Zelai Care - Código de Verificação: {codigo}"
         msg["From"] = smtp_user
         msg["To"] = destinatario
         msg.set_content(f"""Olá, {nome}!
 
-Seu código de verificação para ativar seu cadastro na plataforma CuidaBem é:
+Seu código de verificação para ativar seu cadastro na plataforma Zelai Care é:
 
 {codigo}
 
 Digite este código na tela de confirmação para concluir sua ativação.
 Atenciosamente,
-Equipe CuidaBem""")
+Equipe Zelai Care""")
         with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
             server.starttls()
             server.login(smtp_user, smtp_pass)
@@ -220,7 +220,7 @@ st.markdown("""
     }
 
     .top-bar {
-        background-color: #1B4965;
+        background-color: #0E7C86;
         color: #FFFFFF;
         padding: 8px 18px;
         border-radius: 8px;
@@ -243,7 +243,7 @@ st.markdown("""
     .hero-badge {
         display: inline-block;
         background-color: #E0EEF5;
-        color: #1B4965;
+        color: #0E7C86;
         font-weight: 700;
         font-size: 0.78rem;
         padding: 5px 12px;
@@ -283,14 +283,14 @@ st.markdown("""
     .pillar-card {
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
-        border-top: 4px solid #1B4965;
+        border-top: 4px solid #0E7C86;
         border-radius: 12px;
         padding: 20px;
         height: 100%;
         box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
     }
     .pillar-card h4 {
-        color: #1B4965;
+        color: #0E7C86;
         margin-top: 0;
         margin-bottom: 8px;
         font-size: 1.05rem;
@@ -328,7 +328,7 @@ st.markdown("""
 
 st.markdown(f"""
 <div class="top-bar">
-    <span>🩺 <strong>{cfg['nome_marca']}</strong> &nbsp;|&nbsp; {cfg['aviso_topo']}</span>
+    <span>💚 <strong>{cfg['nome_marca']}</strong> &nbsp;|&nbsp; {cfg['aviso_topo']}</span>
     <span>📞 Atendimento: {cfg['whatsapp_suporte']}</span>
 </div>
 """, unsafe_allow_html=True)
@@ -349,8 +349,11 @@ OPCOES_MENU = [
 ]
 
 with st.sidebar:
-    st.markdown(f"### 🩺 {cfg['nome_marca']}")
-    st.caption("Menu de Navegação — v10.10.12")
+    if os.path.exists("assets/logo.webp"):
+        st.image("assets/logo.webp", width="stretch")
+    else:
+        st.markdown(f"### 💚 {cfg['nome_marca']}")
+    st.caption("Conecte-se direto com quem cuida · v1.0.0")
     st.divider()
     menu_selecionado = st.radio(
         "Ir para:",
@@ -370,11 +373,11 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
         st.image(capa_path, width="stretch")
     else:
         st.markdown("""
-        <div style="background: linear-gradient(135deg, #1B4965 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 32px 24px; text-align: center; margin-bottom: 16px;">
+        <div style="background: linear-gradient(135deg, #0E7C86 0%, #2C6E91 100%); color: white; border-radius: 16px; padding: 32px 24px; text-align: center; margin-bottom: 16px;">
             <div style="font-size: 2.6rem; margin-bottom: 8px;">🤝🩺💙</div>
             <h3 style="margin: 0 0 8px 0; color: #FFFFFF;">Cuidado Humanizado e Gerenciado</h3>
             <p style="font-size: 0.92rem; color: #E2E8F0; margin-bottom: 12px;">
-                A CuidaBem seleciona, escala e acompanha os profissionais para que sua família tenha tranquilidade total.
+                A Zelai Care conecta sua família direto com quem cuida e faz toda a mediação entre família e cuidador, com tranquilidade total.
             </p>
             <div style="background: rgba(255,255,255,0.14); padding: 6px 12px; border-radius: 8px; font-size: 0.8rem; display: inline-block;">
                 Salve sua foto de capa em <strong>assets/capa.jpg</strong> no GitHub para exibi-la aqui no topo.
@@ -384,7 +387,7 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
 
     st.markdown(f"""
     <div class="hero-box">
-        <div class="hero-badge">GESTÃO COMPLETA E CURADORIA TÉCNICA</div>
+        <div class="hero-badge">CONECTE-SE DIRETO COM QUEM CUIDA</div>
         <h1 class="hero-title">{cfg['slogan']}</h1>
         <p class="hero-subtitle">{cfg['subtitulo']}</p>
         <div class="trust-pills">
@@ -402,8 +405,8 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
     with p1:
         st.markdown("""
         <div class="pillar-card">
-            <h4>1. Gestão Centralizada da Escala</h4>
-            <p>Você contrata diretamente com a CuidaBem. Nossa coordenação dimensiona a equipe ideal (inclusive cobertura 24h por 30 dias com 4 cuidadores em escala 12x36).</p>
+            <h4>1. Mediação Família–Cuidador</h4>
+            <p>Você se conecta direto com o cuidador. A Zelai Care faz a mediação e dimensiona a equipe ideal (inclusive cobertura 24h por 30 dias com 4 cuidadores em escala 12x36).</p>
         </div>
         """, unsafe_allow_html=True)
     with p2:
@@ -424,16 +427,56 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
     st.divider()
     with st.container(border=True):
         st.markdown("### 💙 Quem Somos")
-        st.write(cfg.get("quem_somos", "A CuidaBem oferece cuidado domiciliar humanizado, seguro e gerenciado."))
+        st.write(cfg.get("quem_somos", "A Zelai Care oferece cuidado domiciliar humanizado, seguro e gerenciado."))
 
     st.divider()
-    st.subheader("👥 Conheça Parte do Nosso Corpo Técnico de Cuidadores Verificados")
-    st.caption("A alocação dos profissionais disponíveis para a sua região é realizada pela nossa coordenação após a solicitação de atendimento.")
+    st.subheader("🔎 Encontre seu cuidador")
+    st.caption("Conecte-se direto com quem cuida: filtre por cidade, escala e especialidade. A Zelai Care faz toda a mediação entre família e cuidador — cadastro verificado, contrato, check-in facial + GPS e diário do plantão.")
 
     vitrine = listar_cuidadores(status="aprovado")
-    if vitrine:
+    if not vitrine:
+        st.info("Estamos credenciando os primeiros cuidadores verificados do ABC. É cuidador? Faça seu cadastro na Área do Cuidador. Precisa de cuidador? Crie sua solicitação na Área da Família que a gente te conecta.")
+    else:
+        with st.container(border=True):
+            fb1, fb2, fb3, fb4 = st.columns(4)
+            with fb1:
+                busca_cidade = st.text_input("Cidade", value="Diadema", key="busca_cidade")
+            with fb2:
+                busca_bairro = st.text_input("Bairro (opcional)", key="busca_bairro")
+            with fb3:
+                busca_escala = st.selectbox(
+                    "Escala que você precisa",
+                    ["Qualquer escala", "12x36 Diurno", "12x36 Noturno", "24x24", "Plantões Avulsos / Coberturas"],
+                    key="busca_escala",
+                )
+            with fb4:
+                busca_especialidade = st.selectbox(
+                    "Especialidade",
+                    ["Qualquer uma", "Idosos", "Alzheimer / Demência", "Mobilidade Reduzida", "Acompanhamento Hospitalar", "PcD", "Infantil"],
+                    key="busca_especialidade",
+                )
+
+        def _score_match(c):
+            score = 0
+            if busca_cidade and busca_cidade.strip().lower() in str(c.get("cidade") or "").lower():
+                score += 3
+            if busca_bairro and busca_bairro.strip().lower() in str(c.get("bairro") or "").lower():
+                score += 2
+            pref = str(c.get("preferencia_escala") or "")
+            if busca_escala != "Qualquer escala":
+                if busca_escala.lower() in pref.lower() or "sem preferência" in pref.lower() or not pref:
+                    score += 3
+            if busca_especialidade != "Qualquer uma" and busca_especialidade.lower() in str(c.get("especialidades") or "").lower():
+                score += 2
+            if c.get("destaque"):
+                score += 1
+            return score
+
+        vitrine_ordenada = sorted(vitrine, key=lambda c: (_score_match(c), float(c.get("nota") or 0)), reverse=True)
+        st.caption(f"{len(vitrine_ordenada)} cuidador(es) verificado(s) — ordenados por compatibilidade com a sua busca.")
+
         cols_v = st.columns(2)
-        for idx, c in enumerate(vitrine):
+        for idx, c in enumerate(vitrine_ordenada):
             with cols_v[idx % 2]:
                 with st.container(border=True):
                     cf1, cf2 = st.columns([1, 2.8])
@@ -443,7 +486,7 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
                             st.image(foto_raw, width="stretch")
                         else:
                             st.markdown("""
-                            <div style="background:#EEF4F8; border-radius:12px; padding:22px 8px; text-align:center; color:#1B4965;">
+                            <div style="background:#EEF4F8; border-radius:12px; padding:22px 8px; text-align:center; color:#0E7C86;">
                                 <div style="font-size:2rem;">👤</div>
                                 <div style="font-size:0.72rem; font-weight:600;">Validado</div>
                             </div>
@@ -455,9 +498,16 @@ if menu_selecionado == "🏛️ Institucional & Equipe":
                         coren_txt = f" | **COREN:** {coren_num}" if coren_num else ""
                         st.markdown(f"#### {c['nome']} <span class='verified-tag'>🛡️ VERIFICADO</span>{badge_dest}", unsafe_allow_html=True)
                         st.write(f"🩺 **{cat_prof}**{coren_txt}")
-                        st.write(f"📍 **{c['cidade']} - {c['bairro']}** | ⭐ **{c['nota']:.1f}** | 💼 **{c['experiencia_anos']} anos exp.**")
+                        st.write(f"📍 **{c['cidade']} - {c['bairro']}** | ⭐ **{float(c.get('nota') or 0):.1f}** | 💼 **{c['experiencia_anos']} anos exp.**")
                         st.write(f"**Especialidades:** {c['especialidades']}")
+                        pref_c = str(c.get("preferencia_escala") or "").strip()
+                        if pref_c:
+                            st.write(f"🗓️ **Escala preferida:** {pref_c}")
                         st.caption(c["curso_info"])
+                        if st.button(f"💚 Quero conhecer {str(c['nome']).split()[0]}", key=f"interesse_cuid_{c['id']}", width="stretch"):
+                            st.session_state["cuidador_interesse"] = {"id": c["id"], "nome": c["nome"]}
+                            st.success(f"Boa escolha! Agora vá em **👨‍👩‍👧 Área da Família** (menu ☰) e crie sua solicitação — a gente já anota seu interesse em **{c['nome']}** e faz a mediação.")
+
 
 # ==============================================================================
 # ABA 2: ÁREA PRIVADA DA FAMÍLIA (PADRONIZADA IGUAL AO CUIDADOR E ADMIN)
@@ -491,6 +541,9 @@ elif menu_selecionado == "👨‍👩‍👧 Área da Família (Login & Orçamen
                         st.error(msg_f)
 
         with tab_fam_criar:
+            _interesse = st.session_state.get("cuidador_interesse")
+            if _interesse:
+                st.success(f"💚 Você demonstrou interesse em **{_interesse['nome']}**. Complete a solicitação abaixo que a Zelai Care faz a mediação com esse profissional (sujeito à disponibilidade).")
             st.markdown("#### Passo 1: Triagem & Simulador de Escala")
             st.write("Configure a necessidade do seu familiar. Nossa plataforma calcula automaticamente o dimensionamento da equipe e o investimento:")
 
@@ -584,7 +637,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                     oc4.metric("Investimento Total", f"R$ {valor_total_cliente:.2f}")
                     st.info(f"""📋 **Como funciona esta escala:** {explicacao_escala}
 
-🛡️ **Incluso na gestão CuidaBem:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital privado e substituição garantida em caso de imprevistos.""")
+🛡️ **Incluso na gestão Zelai Care:** Seleção técnica, contrato formal, controle de presença por **biometria facial + GPS**, diário digital privado e substituição garantida em caso de imprevistos.""")
 
                     with st.form("form_solicitar_atendimento"):
                         st.markdown("#### 2.1 Dados do Responsável & Acesso Privado")
@@ -615,7 +668,7 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
 
                         st.divider()
                         st.markdown("#### 2.3 Ficha de Identificação & Foto do Paciente (Privada)")
-                        st.caption("Visível apenas para você (logado), para o cuidador escalado e para a coordenação CuidaBem.")
+                        st.caption("Visível apenas para você (logado), para o cuidador escalado e para a coordenação Zelai Care.")
                         pf1, pf2 = st.columns(2)
                         with pf1:
                             pac_nome = st.text_input("Nome do(a) Paciente *", value="Dona Helena")
@@ -636,6 +689,9 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
                         if rotina_medicacao_oral:
                             necessidades.append("Medicação via oral prescrita")
                         obs_triagem = f"{tipo_atendimento} | " + (", ".join(necessidades) if necessidades else "Acompanhamento diário")
+                        _int_obs = st.session_state.get("cuidador_interesse")
+                        if _int_obs:
+                            obs_triagem += f" | Interesse em cuidador específico: {_int_obs['nome']} (id {_int_obs['id']})"
 
                         if st.form_submit_button("✅ Criar Conta e Enviar Solicitação", type="primary", width="stretch"):
                             if not fam_nome or not fam_cpf or not fam_tel or not fam_email or not fam_senha or not pac_nome or not end_rua or not end_cep:
@@ -720,14 +776,14 @@ Desmarque a opção clínica acima caso deseje contratar cuidadores exclusivamen
             with st.container(border=True):
                 st.markdown(f"**💳 Pagamento:** `{f_pag}` — Status: **`{st_pag}`** | Valor Total: **R$ {float(sol_sel.get('valor_total_cliente') or 0):.2f}**")
                 if f_pag == "Pix" and cfg.get("chave_pix"):
-                    st.caption(f"Chave Pix: **`{cfg['chave_pix']}`** ({cfg.get('titular_pix', 'CuidaBem')})")
+                    st.caption(f"Chave Pix: **`{cfg['chave_pix']}`** ({cfg.get('titular_pix', 'Zelai Care')})")
                 if lnk_pag:
                     st.markdown(f"[🔗 Abrir Link de Pagamento]({lnk_pag})")
 
             escalados = obter_cuidadores_por_ids(sol_sel.get("cuidadores_alocados", ""))
             if escalados:
                 nomes_eq = ", ".join(c["nome"] for c in escalados)
-                st.success(f"👥 **Equipe Designada pela CuidaBem:** {nomes_eq}")
+                st.success(f"👥 **Equipe Designada pela Zelai Care:** {nomes_eq}")
             else:
                 st.warning("⏳ A coordenação está finalizando a indicação dos profissionais para esta escala.")
 
@@ -769,7 +825,7 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
         with tab_login:
             with st.container(border=True):
                 st.markdown("#### Acesso Individual do Profissional")
-                st.caption("Contas de demonstração pré-aprovadas: `mariana@cuidabem.com` ou `carlos@cuidabem.com` | Senha: `123456`")
+                st.caption("Use o e-mail e a senha cadastrados na sua conta de profissional.")
                 email_login = st.text_input("E-mail cadastrado:", key="login_email")
                 senha_login = st.text_input("Senha:", type="password", key="login_senha")
 
@@ -803,7 +859,7 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
                 with c_cat1:
                     categoria_cad = st.selectbox("Categoria Profissional *", OPCOES_CATEGORIA)
                 with c_cat2:
-                    coren_cad = st.text_input("Número do COREN (obrigatório para Enfermagem)", placeholder="Ex: COREN-SP 123456")
+                    coren_cad = st.text_input("Número do COREN (obrigatório para Enfermagem)", placeholder="Ex: COREN-SP ")
 
                 c_loc1, c_loc2 = st.columns(2)
                 with c_loc1:
@@ -923,12 +979,12 @@ elif menu_selecionado == "🤝 Área do Cuidador (Login & Cadastro)":
 
 Seu e-mail já foi verificado com sucesso! Assim que a diretoria validar seus certificados e documentação no Back-end, os seus plantões escalados aparecerão automaticamente aqui.""")
         elif cuidador_logado["status"] == "recusado":
-            st.error("❌ Seu credenciamento não foi aprovado pela curadoria técnica no momento. Entre em contato com o suporte da CuidaBem caso precise reenviar algum documento.")
+            st.error("❌ Seu credenciamento não foi aprovado pela curadoria técnica no momento. Entre em contato com o suporte da Zelai Care caso precise reenviar algum documento.")
         else:
             meus_contratos = listar_solicitacoes_do_cuidador(cuidador_logado["id"])
 
             if not meus_contratos:
-                st.info("""📋 **Você está ativo(a) e aprovado(a) na base CuidaBem!**
+                st.info("""📋 **Você está ativo(a) e aprovado(a) na base Zelai Care!**
 
 No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a coordenação escalar você para uma família, o contrato aparecerá aqui para Check-in Facial e Diário.""")
             else:
@@ -1512,7 +1568,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
 
 
         st.divider()
-        with st.expander("🤖 Assistente CuidaBem (Recrutador Virtual & Copiloto de Campo)", expanded=False):
+        with st.expander("🤖 Assistente Zelai Care (Recrutador Virtual & Copiloto de Campo)", expanded=False):
             st.caption("Tire dúvidas rápidas sobre sua escala, saldo Pix, endereço, regras legais (CBO 5162-10) ou credenciamento.")
 
             # Detecta se GEMINI_API_KEY está configurada nos Secrets do Streamlit ou variável de ambiente
@@ -1529,12 +1585,12 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
             else:
                 st.caption("⚙️ Modo local ativo — adicione `GEMINI_API_KEY` nos Secrets do Streamlit para ativar a IA.")
 
-            if "chat_cuidabem_msgs" not in st.session_state:
-                st.session_state["chat_cuidabem_msgs"] = [
+            if "chat_zelaicare_msgs" not in st.session_state:
+                st.session_state["chat_zelaicare_msgs"] = [
                     {
                         "role": "assistant",
                         "content": (
-                            "Olá! Sou o **Assistente CuidaBem** 🤖.\n\n"
+                            "Olá! Sou o **Assistente Zelai Care** 🤖.\n\n"
                             "Posso te ajudar com:\n\n"
                             "- **escala / próximo plantão**\n"
                             "- **saldo / Pix**\n"
@@ -1690,7 +1746,7 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
 
                 if any(k in q for k in ["cadastro", "documento", "vaga", "trabalhar", "recrut", "entr"]):
                     return (
-                        "📝 **Triagem / Credenciamento CuidaBem:**\n\n"
+                        "📝 **Triagem / Credenciamento Zelai Care:**\n\n"
                         "Para entrar na equipe, acesse a aba **📝 Criar Conta (Credenciamento)** e envie:\n\n"
                         "- Foto oficial de rosto\n"
                         "- RG/CNH com CPF\n"
@@ -1712,14 +1768,14 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                     "- **cadastro / documentos**"
                 )
 
-            def _responder_bot_cuidabem(pergunta, cuidador_obj, contratos_lista):
+            def _responder_bot_zelaicare(pergunta, cuidador_obj, contratos_lista):
                 if _gemini_key:
                     try:
                         from google import genai
                         client = genai.Client(api_key=_gemini_key)
                         contexto = _montar_contexto_cuidador(cuidador_obj, contratos_lista)
                         prompt_completo = (
-                            "Você é o Assistente CuidaBem, um copiloto de campo e recrutador virtual da plataforma CuidaBem "
+                            "Você é o Assistente Zelai Care, um copiloto de campo e recrutador virtual da plataforma Zelai Care "
                             "(cuidadores de idosos no Brasil). Responda sempre em português do Brasil, de forma curta, clara e "
                             "organizada em tópicos (usando listas Markdown com '-' e quebras de linha) para fácil leitura no celular. "
                             "Nunca invente dados além do contexto abaixo. Reforce os limites da CBO 5162-10 / Lei 7.498/1986 quando "
@@ -1757,18 +1813,18 @@ No momento não há nenhum plantão ativo alocado para o seu perfil. Assim que a
                 if st.button("📸 Check-in", key="bot_btn_chk", width="stretch"):
                     prompt_atalho = "Como fazer o check-in facial?"
 
-            for m in st.session_state["chat_cuidabem_msgs"]:
+            for m in st.session_state["chat_zelaicare_msgs"]:
                 with st.chat_message(m["role"]):
                     st.markdown(m["content"])
 
-            prompt_digitado = st.chat_input("Pergunte ao Assistente CuidaBem...", key="bot_cuidabem_input")
+            prompt_digitado = st.chat_input("Pergunte ao Assistente Zelai Care...", key="bot_zelaicare_input")
             prompt_bot = prompt_atalho or prompt_digitado
             if prompt_bot:
-                st.session_state["chat_cuidabem_msgs"].append({"role": "user", "content": prompt_bot})
+                st.session_state["chat_zelaicare_msgs"].append({"role": "user", "content": prompt_bot})
                 c_obj = obter_cuidador_por_id(st.session_state["cuidador_logado_id"]) if st.session_state.get("cuidador_logado_id") else None
                 c_list = listar_solicitacoes_do_cuidador(c_obj["id"]) if c_obj else []
-                resp = _responder_bot_cuidabem(prompt_bot, c_obj, c_list)
-                st.session_state["chat_cuidabem_msgs"].append({"role": "assistant", "content": resp})
+                resp = _responder_bot_zelaicare(prompt_bot, c_obj, c_list)
+                st.session_state["chat_zelaicare_msgs"].append({"role": "assistant", "content": resp})
                 st.rerun()
 
 
@@ -1877,7 +1933,7 @@ elif menu_selecionado == "📡 IoT & Sensores (ESP32)":
                 st.session_state["historico_esp"].insert(0, pacote)
 
     with col_iot2:
-        st.markdown("#### 2. O que a Plataforma CuidaBem Recebe")
+        st.markdown("#### 2. O que a Plataforma Zelai Care Recebe")
         if not st.session_state["historico_esp"]:
             st.info("Clique em **Enviar Leitura Normal** ou **Simular Botão de Pânico** ao lado para ver o ESP32 virtual funcionando.")
         else:
@@ -1917,7 +1973,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
     if not st.session_state["admin_autenticado"]:
         with st.container(border=True):
             st.markdown("#### 🔒 Acesso Restrito à Diretoria / Coordenação")
-            st.caption("Admin Global: deixe o e-mail em branco (ou use `admin@cuidabem.com`) e digite a senha mestra (**admin123**). Subadmins entram com e-mail e senha próprios.")
+            st.caption("Informe o e-mail (se aplicável) e a senha configurada nos Secrets / banco.")
             adm_email_in = st.text_input("E-mail do Admin / Subadmin (opcional para Global):", key="adm_login_email")
             senha_digitada = st.text_input("Senha de acesso:", type="password", key="adm_login_senha")
             if st.button("Entrar no Back-end", type="primary", width="stretch"):
@@ -1932,7 +1988,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
         adm_atual = st.session_state.get("admin_usuario") or {
             "id": 0,
             "nome": "Admin Global",
-            "email": "admin@cuidabem.com",
+            "email": "admin@zelaicare.com.br",
             "nivel": "global",
             "permissoes": "alocacao,biometria,cuidadores,espelho,relatorios,financeiro,cms",
         }
@@ -2093,7 +2149,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                                     st.download_button(
                                         label=f"⬇️ Baixar Contrato #{sol['id']:04d} (PDF)",
                                         data=st.session_state[f"pdf_sol_{sol['id']}"],
-                                        file_name=f"contrato_cuidabem_{sol['id']:04d}.pdf",
+                                        file_name=f"contrato_zelaicare_{sol['id']:04d}.pdf",
                                         mime="application/pdf",
                                         key=f"dl_pdf_sol_{sol['id']}",
                                         width="stretch",
@@ -2947,7 +3003,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                 st.download_button(
                     "📥 Exportar resultado filtrado (CSV)",
                     data=df.to_csv(index=False).encode("utf-8"),
-                    file_name="relatorio_cuidabem_filtrado.csv",
+                    file_name="relatorio_zelaicare_filtrado.csv",
                     mime="text/csv",
                 )
 
@@ -2973,7 +3029,7 @@ elif menu_selecionado == "⚙️ Back-end & Gestão (Admin)":
                 st.download_button(
                     "📥 Exportar Relatório Financeiro de Contratos (CSV)",
                     data=df_s.to_csv(index=False).encode("utf-8"),
-                    file_name="financeiro_cuidabem.csv",
+                    file_name="financeiro_zelaicare.csv",
                     mime="text/csv",
                 )
 
